@@ -1,0 +1,174 @@
+"""SQLite results store (one file, easy to demo). Postgres would be a second `ResultsStore`.
+
+Runs are immutable: saving a run id that already exists with different content is an error,
+and saving the same content again is a no-op. Matches, exceptions and gate rejects are stored as
+canonical JSON next to the columns the dashboard filters on.
+"""
+
+import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Protocol
+
+from concord.match.pipeline import MatchResult
+
+SCHEMA_VERSION = 1
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    matcher_version TEXT NOT NULL,
+    code_version TEXT NOT NULL,
+    config_hash TEXT NOT NULL,
+    inputs_fingerprint TEXT NOT NULL,
+    label TEXT NOT NULL,
+    result_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS matches (
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    id TEXT NOT NULL,
+    loop TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    confidence_bps INTEGER NOT NULL,
+    proposal_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, id)
+);
+CREATE TABLE IF NOT EXISTS match_members (
+    run_id TEXT NOT NULL,
+    match_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    PRIMARY KEY (run_id, kind, record_id)
+);
+CREATE TABLE IF NOT EXISTS exceptions (
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    id TEXT NOT NULL,
+    loop TEXT NOT NULL,
+    category TEXT NOT NULL,
+    status TEXT NOT NULL,
+    amount_at_risk INTEGER NOT NULL,
+    exception_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, id)
+);
+"""
+
+
+class ResultsStore(Protocol):
+    def save_run(self, result: MatchResult, label: str = "") -> None: ...
+
+    def load_run(self, run_id: str) -> MatchResult: ...
+
+    def list_runs(self) -> list[tuple[str, str]]:
+        """`(run_id, label)` pairs, sorted by run id."""
+        ...
+
+
+class SqliteStore:
+    def __init__(self, path: Path | str) -> None:
+        self.path = str(path)
+        with self._connect() as db:
+            db.executescript(_SCHEMA)
+            row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            if row is None:
+                db.execute(
+                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
+                    (str(SCHEMA_VERSION),),
+                )
+            elif row[0] != str(SCHEMA_VERSION):
+                raise ValueError(f"{self.path}: schema version {row[0]}, expected {SCHEMA_VERSION}")
+
+    @contextmanager
+    def _connect(self) -> Generator[sqlite3.Connection]:
+        db = sqlite3.connect(self.path)
+        try:
+            db.execute("PRAGMA foreign_keys = ON")
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def save_run(self, result: MatchResult, label: str = "") -> None:
+        payload = result.model_dump_json()
+        with self._connect() as db:
+            existing = db.execute(
+                "SELECT result_json FROM runs WHERE run_id = ?", (result.run_id,)
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != payload:
+                    raise ValueError(f"run {result.run_id} already stored with different content")
+                return
+            db.execute(
+                "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    result.run_id,
+                    result.matcher_version,
+                    result.code_version,
+                    result.config_hash,
+                    result.inputs_fingerprint,
+                    label,
+                    payload,
+                ),
+            )
+            db.executemany(
+                "INSERT INTO matches VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        result.run_id,
+                        p.id,
+                        p.loop.value,
+                        p.stage.value,
+                        p.rule,
+                        p.confidence_bps,
+                        p.model_dump_json(),
+                    )
+                    for p in result.accepted
+                ],
+            )
+            db.executemany(
+                "INSERT INTO match_members VALUES (?, ?, ?, ?)",
+                [
+                    (result.run_id, p.id, m.kind.value, m.id)
+                    for p in result.accepted
+                    for m in p.members
+                ],
+            )
+            db.executemany(
+                "INSERT INTO exceptions VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        result.run_id,
+                        x.id,
+                        x.loop.value,
+                        x.category.value,
+                        x.status.value,
+                        x.amount_at_risk,
+                        x.model_dump_json(),
+                    )
+                    for x in result.exceptions
+                ],
+            )
+
+    def load_run(self, run_id: str) -> MatchResult:
+        with self._connect() as db:
+            row = db.execute("SELECT result_json FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise KeyError(run_id)
+        return MatchResult.model_validate_json(row[0])
+
+    def list_runs(self) -> list[tuple[str, str]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT run_id, label FROM runs ORDER BY run_id").fetchall()
+        return [(str(r[0]), str(r[1])) for r in rows]
+
+    def match_for(self, run_id: str, kind: str, record_id: str) -> str | None:
+        """Id of the accepted match a record belongs to in a run, if any."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT match_id FROM match_members WHERE run_id = ? AND kind = ? "
+                "AND record_id = ?",
+                (run_id, kind, record_id),
+            ).fetchone()
+        return None if row is None else str(row[0])

@@ -55,6 +55,8 @@ class ExceptionCategory(StrEnum):
     UNEXPLAINED_DEDUCTION = "unexplained_deduction"
     ORPHAN_BANK_CREDIT = "orphan_bank_credit"
     UNSETTLED = "unsettled"
+    AMBIGUOUS_MATCH = "ambiguous_match"
+    """More than one counterpart fits equally well (Loop A); the matcher abstains."""
 
 
 class ProposedJournalEntry(CanonicalModel):

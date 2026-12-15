@@ -18,6 +18,7 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import date, datetime
 
+from concord.fees import fee_and_tax
 from concord.ingest import (
     IST,
     derive_settlements,
@@ -27,7 +28,7 @@ from concord.ingest import (
     parse_recon_json,
 )
 from concord.models import ExceptionCategory, Loop, RazorpayTxn, RecordKind, RecordRef, TxnType
-from concord.synth.generator import SynthDataset, fee_and_tax
+from concord.synth.generator import SynthDataset
 from concord.synth.writer import dataset_texts
 
 

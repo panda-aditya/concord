@@ -17,10 +17,12 @@ import concord.models as models_pkg
 
 PACKAGE = Path(__file__).resolve().parents[2] / "concord"
 CHECKED = ["models", "ingest", "match", "audit", "store", "api"]
+CHECKED_MODULES = ["fees.py"]
 
 
 def _python_files() -> list[Path]:
-    return sorted(p for sub in CHECKED for p in (PACKAGE / sub).rglob("*.py"))
+    files = [p for sub in CHECKED for p in (PACKAGE / sub).rglob("*.py")]
+    return sorted([*files, *(PACKAGE / name for name in CHECKED_MODULES)])
 
 
 @pytest.mark.parametrize("path", _python_files(), ids=lambda p: str(p.relative_to(PACKAGE)))

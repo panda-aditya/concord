@@ -27,6 +27,7 @@ from functools import partial as partial_fn
 
 from pydantic import JsonValue
 
+from concord.fees import fee_and_tax, round_half_up_div
 from concord.ingest.bank import BankLine, bank_line_id
 from concord.ingest.money import format_rupees
 from concord.ingest.timeutil import IST, to_unix
@@ -72,18 +73,6 @@ _STRAY_NARRATIONS = (
 _NAMES = ("ACME TRADERS", "SHARMA AND SONS", "R K ENTERPRISES", "PRIYA MEHTA", "NOVA RETAIL")
 _CHARGE_NARRATIONS = ("SMS ALERT CHARGES", "ACCOUNT MAINTENANCE CHG", "NEFT CHARGES INCL GST")
 _ADJUSTMENT_DESCRIPTIONS = ("Fee correction", "Settlement adjustment", "Reversal of excess fee")
-
-
-def round_half_up_div(numerator: int, denominator: int) -> int:
-    """`numerator / denominator` rounded half up, for non-negative integers."""
-    return (2 * numerator + denominator) // (2 * denominator)
-
-
-def fee_and_tax(amount: int, fee_bps: int, gst_percent: int) -> tuple[int, int]:
-    """Razorpay fee (inclusive of GST) and its GST part, in paise (ADR-004)."""
-    base_fee = round_half_up_div(amount * fee_bps, 10_000)
-    tax = round_half_up_div(base_fee * gst_percent, 100)
-    return base_fee + tax, tax
 
 
 @dataclass

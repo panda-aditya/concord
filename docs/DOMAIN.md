@@ -126,6 +126,7 @@ A delta that breaks an identity is either explained by linked records or a propo
 | `unexplained_deduction` | B | bank credit is short of the settlement total with no record explaining it |
 | `orphan_bank_credit` | B | bank credit that matches no settlement |
 | `unsettled` | B | settlement with no bank credit yet: not processed (`settlement_utr` null), credit still in transit, or rows netting to zero or less |
+| `ambiguous_match` | A | more than one counterpart fits equally well, or two ledger entries name the same order; the matcher abstains rather than guess |
 
 ## Bank statement conventions
 

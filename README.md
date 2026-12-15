@@ -4,7 +4,7 @@ An AI finance controller that closes the payment-reconciliation loop for an Indi
 
 > Deterministic matching does the 90% that's arithmetic. A bounded AI agent handles the messy 10%, and it can't make up a match, because every proposal has to pass the books.
 
-Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status: Phase 2 (models, ingest adapters and the synthetic generator).**
+Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status: Phase 3 (deterministic matcher, invariant gate and results store).**
 
 ## What it does
 
@@ -28,6 +28,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Node.js 24.
 uv sync
 uv run pytest
 uv run concord make-dataset --preset realistic --n 5000   # writes data/realistic-s0-n5000/
+uv run concord match data/realistic-s0-n5000 --db data/concord.db   # match, score against truth.json, store
 uv run uvicorn concord.api.app:app --reload   # http://localhost:8000/health
 
 cd web
