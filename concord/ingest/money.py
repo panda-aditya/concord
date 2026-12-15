@@ -6,9 +6,9 @@ from concord.models import Paise
 
 _RUPEE_RE = re.compile(
     r"^(?P<sign>-)?\s*(?:INR|₹)?\s*(?P<sign2>-)?"
-    r"(?P<whole>\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})"
+    r"(?P<whole>\d+|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d?(?:,\d{2})*,\d{3})"
     r"(?:\.(?P<frac>\d{1,2}))?$",
-    re.IGNORECASE,
+    re.IGNORECASE | re.ASCII,
 )
 
 

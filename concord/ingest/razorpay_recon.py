@@ -74,7 +74,7 @@ def txn_from_item(item: Mapping[str, JsonValue]) -> RazorpayTxn:
         method=_opt_str(item, "method"),
         credit_type=_opt_str(item, "credit_type"),
         on_hold=_opt_bool(item, "on_hold", default=False),
-        settled=_opt_bool(item, "settled", default=True),
+        settled=_opt_bool(item, "settled", default=settled_at is not None),
         created_at=from_unix(ints["created_at"]),
         settled_at=settled_at,
         raw=dict(item),

@@ -116,6 +116,15 @@ def parse_bank_csv(text: str, fmt: BankCsvFormat = DEFAULT_FORMAT) -> IngestResu
             continue
         key = tuple(_text(row, column) for column in fmt.columns)
         found = seen.get(key)
+        if found is not None and not _text(row, fmt.balance):
+            # Without a running balance, a repeat line can't be told apart from a genuine second
+            # posting of the same amount. Keep it and let a human decide.
+            issues.append(
+                f"bank line {line}: identical to {found[1]} and no balance to tell them apart; "
+                "kept both"
+            )
+            credits.append(credit)
+            continue
         if found is not None:
             duplicates.append(
                 Duplicate(

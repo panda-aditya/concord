@@ -34,6 +34,15 @@ def _required(row: Mapping[str | None, str | list[str] | None], key: str) -> str
     return value
 
 
+def _json_cell(value: object) -> str:
+    """A JSON value as cell text: scalars as written, objects and arrays as compact JSON."""
+    if value is None:
+        return ""
+    if isinstance(value, dict | list):
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return str(value)
+
+
 def _entry_from_row(row: Mapping[str | None, str | list[str] | None]) -> LedgerEntry:
     if None in row:
         raise ValueError("row has more cells than the header")
@@ -113,7 +122,7 @@ def parse_ledger_json(text: str) -> IngestResult[LedgerEntry]:
             continue
         fields = cast(dict[object, object], item)
         row: dict[str | None, str | list[str] | None] = {
-            str(k): "" if v is None else str(v) for k, v in fields.items()
+            str(k): _json_cell(v) for k, v in fields.items()
         }
         try:
             entries.append((index, _entry_from_row(row)))

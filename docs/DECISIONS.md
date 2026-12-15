@@ -123,7 +123,7 @@ Architecture decision records. Each entry: context → decision → alternatives
 
 **Context.** Bank statements carry no stable line id, but the eval needs to name bank records in `truth.json`.
 
-**Decision.** Each data row gets `bnk_<line>` (1-based, header excluded, debits included in the count). A credit line is dropped as a duplicate only when every statement field matches an earlier line, running balance and transaction date included: two genuine postings of the same amount on the same day leave different balances. Dropped duplicates record both rows' positions. A line with neither or both of debit and credit is reported as an issue, not skipped.
+**Decision.** Each data row gets `bnk_<line>` (1-based, header excluded, debits included in the count). A credit line is dropped as a duplicate only when every statement field matches an earlier line, running balance and transaction date included: two genuine postings of the same amount on the same day leave different balances. Dropped duplicates record both rows' positions. A line with neither or both of debit and credit is reported as an issue, not skipped. If the balance is blank, a repeat line can't be told from a genuine second posting, so both are kept and the pair is reported as an issue.
 
 **Alternatives.** Hash of the line content (two identical genuine credits would collide). An id column (real exports don't have one).
 

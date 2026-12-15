@@ -135,3 +135,43 @@ def test_duplicate_positions_distinguish_copies() -> None:
     result = parse_recon_items([_recon_item(), _recon_item()])  # type: ignore[list-item]
     (dup,) = result.duplicates
     assert (dup.kept_index, dup.dropped_index) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\u0967\u0968\u0969",
+        "\u0661\u0662\u0663",
+        "\uff11\uff12\uff13",
+        "0,123",
+        "000,123",
+        "01,23,456",
+    ],
+)
+def test_parse_rupees_rejects_non_ascii_digits_and_zero_led_groups(text: str) -> None:
+    with pytest.raises(ValueError, match="not a rupee amount"):
+        parse_rupees(text)
+
+
+def test_bank_lines_without_balance_are_kept_and_flagged() -> None:
+    text = HEADER + ("16/12/2026,16/12/2026,NEFT,,,100.00,\n16/12/2026,16/12/2026,NEFT,,,100.00,\n")
+    result = parse_bank_csv(text)
+    assert [c.id for c in result.records] == ["bnk_000001", "bnk_000002"]
+    assert result.duplicates == []
+    assert "no balance" in result.issues[0]
+
+
+def test_recon_settled_defaults_from_settled_at() -> None:
+    unsettled = _recon_item(entity_id="pay_1", settled=None, settled_at=None)
+    settled = _recon_item(entity_id="pay_2", settled_at=1797391800)
+    result = parse_recon_items([unsettled, settled])  # type: ignore[list-item]
+    assert [t.settled for t in result.records] == [False, True]
+
+
+def test_ledger_json_nested_values_are_kept_as_json() -> None:
+    text = (
+        '[{"id": "L-1", "receipt": "R-1", "amount_due": "1.00",'
+        ' "created_at": "2026-12-15T10:00:00", "tags": {"a": [1, 2]}}]'
+    )
+    (entry,) = parse_ledger_json(text).records
+    assert entry.meta == {"tags": '{"a":["1","2"]}'}
