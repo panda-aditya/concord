@@ -22,31 +22,56 @@ from concord.models import LedgerEntry, LedgerStatus
 LEDGER_COLUMNS = ("id", "receipt", "customer_ref", "amount_due", "created_at", "status")
 
 
-def _entry_from_row(row: Mapping[str, str]) -> LedgerEntry:
-    meta = {k: v for k, v in row.items() if k not in LEDGER_COLUMNS and v != ""}
+def _cell(row: Mapping[str | None, str | list[str] | None], key: str) -> str:
+    value = row.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _required(row: Mapping[str | None, str | list[str] | None], key: str) -> str:
+    value = _cell(row, key)
+    if not value:
+        raise ValueError(f"missing {key}")
+    return value
+
+
+def _entry_from_row(row: Mapping[str | None, str | list[str] | None]) -> LedgerEntry:
+    if None in row:
+        raise ValueError("row has more cells than the header")
+    meta = {k: v for k, v in row.items() if isinstance(k, str) and k not in LEDGER_COLUMNS and v}
     return LedgerEntry(
-        id=row["id"].strip(),
-        receipt=row["receipt"].strip(),
-        customer_ref=(row.get("customer_ref") or "").strip() or None,
-        amount_due=parse_rupees(row["amount_due"]),
-        created_at=parse_timestamp(row["created_at"], IST),
-        status=LedgerStatus((row.get("status") or "open").strip().lower()),
-        meta=meta,
+        id=_required(row, "id"),
+        receipt=_required(row, "receipt"),
+        customer_ref=_cell(row, "customer_ref") or None,
+        amount_due=parse_rupees(_required(row, "amount_due")),
+        created_at=parse_timestamp(_required(row, "created_at"), IST),
+        status=LedgerStatus((_cell(row, "status") or "open").lower()),
+        meta={k: v for k, v in meta.items() if isinstance(v, str)},
     )
 
 
-def _dedupe(entries: Iterable[LedgerEntry], issues: list[str]) -> IngestResult[LedgerEntry]:
-    seen: dict[str, LedgerEntry] = {}
+def _dedupe(
+    entries: Iterable[tuple[int, LedgerEntry]], issues: list[str]
+) -> IngestResult[LedgerEntry]:
+    seen: dict[str, tuple[int, LedgerEntry]] = {}
     kept: list[LedgerEntry] = []
     duplicates: list[Duplicate] = []
-    for entry in entries:
-        first = seen.get(entry.id)
-        if first is None:
-            seen[entry.id] = entry
+    for index, entry in entries:
+        found = seen.get(entry.id)
+        if found is None:
+            seen[entry.id] = (index, entry)
             kept.append(entry)
             continue
+        first_index, first = found
         identical = first == entry
-        duplicates.append(Duplicate(kept_id=first.id, dropped_id=entry.id, identical=identical))
+        duplicates.append(
+            Duplicate(
+                kept_id=first.id,
+                dropped_id=entry.id,
+                identical=identical,
+                kept_index=first_index,
+                dropped_index=index,
+            )
+        )
         if not identical:
             issues.append(f"ledger id {entry.id} appears twice with different contents")
     return IngestResult(records=kept, duplicates=duplicates, issues=issues)
@@ -57,11 +82,11 @@ def parse_ledger_csv(text: str) -> IngestResult[LedgerEntry]:
     missing = {"id", "receipt", "amount_due", "created_at"} - set(reader.fieldnames or ())
     if missing:
         raise ValueError(f"ledger CSV is missing columns: {sorted(missing)}")
-    entries: list[LedgerEntry] = []
+    entries: list[tuple[int, LedgerEntry]] = []
     issues: list[str] = []
     for line_no, row in enumerate(reader, start=2):
         try:
-            entries.append(_entry_from_row(row))
+            entries.append((line_no - 2, _entry_from_row(row)))
         except (ValueError, ValidationError) as exc:
             issues.append(f"ledger line {line_no}: {exc}")
     return _dedupe(entries, issues)
@@ -72,20 +97,26 @@ def read_ledger_csv(path: Path) -> IngestResult[LedgerEntry]:
 
 
 def parse_ledger_json(text: str) -> IngestResult[LedgerEntry]:
-    """Parse a JSON array of objects with the same fields as the CSV (amounts in rupees)."""
-    data = json.loads(text)
+    """Parse a JSON array of objects with the same fields as the CSV (amounts in rupees).
+
+    Numbers are kept as their original text (`parse_float=str`), so `1499.005` is rejected as
+    sub-paise instead of being rounded through a binary float.
+    """
+    data = json.loads(text, parse_float=str, parse_int=str)
     if not isinstance(data, list):
         raise ValueError("ledger JSON must be an array of objects")
-    entries: list[LedgerEntry] = []
+    entries: list[tuple[int, LedgerEntry]] = []
     issues: list[str] = []
     for index, item in enumerate(cast(list[object], data)):
         if not isinstance(item, dict):
             issues.append(f"ledger item {index}: not an object")
             continue
         fields = cast(dict[object, object], item)
-        row = {str(k): "" if v is None else str(v) for k, v in fields.items()}
+        row: dict[str | None, str | list[str] | None] = {
+            str(k): "" if v is None else str(v) for k, v in fields.items()
+        }
         try:
-            entries.append(_entry_from_row(row))
+            entries.append((index, _entry_from_row(row)))
         except (ValueError, ValidationError) as exc:
             issues.append(f"ledger item {index}: {exc}")
     return _dedupe(entries, issues)

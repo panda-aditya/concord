@@ -8,7 +8,7 @@ gets a stable id `bnk_<line>` from its position in the file, since statements ca
 
 import csv
 import io
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -57,7 +57,26 @@ def _parse_date(text: str, fmt: str) -> date:
     return datetime.strptime(text.strip(), fmt).date()  # noqa: DTZ007 - a calendar date, no time
 
 
+def _amount(row: Mapping[str | None, str | list[str] | None], column: str) -> int | None:
+    """The amount in a debit or credit cell: None if blank, else paise (0 allowed)."""
+    value = row.get(column)
+    text = value.strip() if isinstance(value, str) else ""
+    return parse_rupees(text) if text else None
+
+
+def _text(row: Mapping[str | None, str | list[str] | None], column: str) -> str:
+    value = row.get(column)
+    return value.strip() if isinstance(value, str) else ""
+
+
 def parse_bank_csv(text: str, fmt: BankCsvFormat = DEFAULT_FORMAT) -> IngestResult[BankCredit]:
+    """Parse a statement into credits.
+
+    A line counts as a skipped debit only if it has a positive debit and no credit. A line with
+    neither amount, or with both, is reported as an issue. A later line is dropped as a
+    duplicate only when every statement field matches an earlier one, running balance
+    included: two genuine postings of the same amount leave different balances.
+    """
     reader = csv.DictReader(io.StringIO(text))
     required = {fmt.value_date, fmt.narration, fmt.credit}
     missing = required - set(reader.fieldnames or ())
@@ -68,32 +87,47 @@ def parse_bank_csv(text: str, fmt: BankCsvFormat = DEFAULT_FORMAT) -> IngestResu
     duplicates: list[Duplicate] = []
     issues: list[str] = []
     skipped = 0
-    seen: dict[tuple[date, int, str, str], str] = {}
+    seen: dict[tuple[str, ...], tuple[int, str]] = {}
     for line, row in enumerate(reader, start=1):
-        credit_text = (row.get(fmt.credit) or "").strip()
         try:
-            if not credit_text or parse_rupees(credit_text) == 0:
-                skipped += 1
-                continue
-            narration = (row.get(fmt.narration) or "").strip()
-            ref_no = (row.get(fmt.ref_no) or "").strip()
+            if None in row:
+                raise ValueError("row has more cells than the header")
+            credit_amount = _amount(row, fmt.credit)
+            debit_amount = _amount(row, fmt.debit)
+            if credit_amount and debit_amount:
+                raise ValueError("both debit and credit are set")
+            if not credit_amount:
+                if debit_amount:
+                    skipped += 1
+                    continue
+                raise ValueError("neither debit nor credit is set")
+            narration = _text(row, fmt.narration)
+            ref_no = _text(row, fmt.ref_no)
             credit = BankCredit(
                 id=bank_line_id(line),
-                value_date=_parse_date(row[fmt.value_date], fmt.date_format),
-                amount=parse_rupees(credit_text),
+                value_date=_parse_date(_text(row, fmt.value_date), fmt.date_format),
+                amount=credit_amount,
                 narration=narration,
                 utr_extracted=extract_utr(narration, ref_no or None),
-                raw={k: v for k, v in row.items() if v is not None},
+                raw={k: v for k, v in row.items() if isinstance(k, str) and isinstance(v, str)},
             )
         except (ValueError, ValidationError) as exc:
             issues.append(f"bank line {line}: {exc}")
             continue
-        key = (credit.value_date, credit.amount, credit.narration, ref_no)
-        first_id = seen.get(key)
-        if first_id is not None:
-            duplicates.append(Duplicate(kept_id=first_id, dropped_id=credit.id, identical=True))
+        key = tuple(_text(row, column) for column in fmt.columns)
+        found = seen.get(key)
+        if found is not None:
+            duplicates.append(
+                Duplicate(
+                    kept_id=found[1],
+                    dropped_id=credit.id,
+                    identical=True,
+                    kept_index=found[0],
+                    dropped_index=line - 1,
+                )
+            )
             continue
-        seen[key] = credit.id
+        seen[key] = (line - 1, credit.id)
         credits.append(credit)
     return IngestResult(records=credits, duplicates=duplicates, issues=issues, skipped=skipped)
 

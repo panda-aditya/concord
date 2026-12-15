@@ -36,6 +36,15 @@ def _req_int(item: Mapping[str, JsonValue], key: str) -> int:
     return value
 
 
+def _opt_bool(item: Mapping[str, JsonValue], key: str, default: bool) -> bool:
+    value = item.get(key)
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ValueError(f"{key} must be a JSON boolean, got {value!r}")
+    return value
+
+
 def txn_from_item(item: Mapping[str, JsonValue]) -> RazorpayTxn:
     """Map one recon item to a `RazorpayTxn`. Raises `ValueError` on schema violations."""
     currency = item.get("currency", "INR")
@@ -64,8 +73,8 @@ def txn_from_item(item: Mapping[str, JsonValue]) -> RazorpayTxn:
         dispute_id=_opt_str(item, "dispute_id"),
         method=_opt_str(item, "method"),
         credit_type=_opt_str(item, "credit_type"),
-        on_hold=bool(item.get("on_hold", False)),
-        settled=bool(item.get("settled", True)),
+        on_hold=_opt_bool(item, "on_hold", default=False),
+        settled=_opt_bool(item, "settled", default=True),
         created_at=from_unix(ints["created_at"]),
         settled_at=settled_at,
         raw=dict(item),
@@ -118,7 +127,7 @@ def _items(data: JsonValue) -> list[JsonValue]:
 
 def parse_recon_items(items: Iterable[JsonValue]) -> IngestResult[RazorpayTxn]:
     kept: list[RazorpayTxn] = []
-    seen: dict[str, RazorpayTxn] = {}
+    seen: dict[str, tuple[int, RazorpayTxn]] = {}
     duplicates: list[Duplicate] = []
     issues: list[str] = []
     for index, item in enumerate(items):
@@ -130,14 +139,21 @@ def parse_recon_items(items: Iterable[JsonValue]) -> IngestResult[RazorpayTxn]:
         except (ValueError, ValidationError) as exc:
             issues.append(f"recon item {index}: {exc}")
             continue
-        first = seen.get(txn.entity_id)
-        if first is None:
-            seen[txn.entity_id] = txn
+        found = seen.get(txn.entity_id)
+        if found is None:
+            seen[txn.entity_id] = (index, txn)
             kept.append(txn)
             continue
+        first_index, first = found
         identical = first == txn
         duplicates.append(
-            Duplicate(kept_id=first.entity_id, dropped_id=txn.entity_id, identical=identical)
+            Duplicate(
+                kept_id=first.entity_id,
+                dropped_id=txn.entity_id,
+                identical=identical,
+                kept_index=first_index,
+                dropped_index=index,
+            )
         )
         if not identical:
             issues.append(f"recon entity {txn.entity_id} appears twice with different contents")

@@ -111,7 +111,7 @@ Architecture decision records. Each entry: context → decision → alternatives
 
 **Context.** Merchants' ledgers and bank exports show rupees with decimals; the Razorpay API returns paise.
 
-**Decision.** Each adapter reads its source's native unit. Rupee strings are parsed exactly with integer arithmetic (`parse_rupees`), accepting grouping commas, `₹` and `INR`, and rejecting more than two decimals. Writers emit plain `123456.78`.
+**Decision.** Each adapter reads its source's native unit. Rupee strings are parsed exactly with integer arithmetic (`parse_rupees`), accepting an optional `₹` or `INR` marker and commas only in valid Indian (`1,23,456`) or Western (`123,456`) grouping. Anything else (`1,50`, `1 2.50`, more than two decimals) is rejected, not guessed. JSON numbers are read as their original text (`parse_float=str`) so they never pass through a binary float. Writers emit plain `123456.78`.
 
 **Alternatives.** Paise everywhere in our own CSVs (less realistic; hides the parsing problem real data has).
 
@@ -123,7 +123,7 @@ Architecture decision records. Each entry: context → decision → alternatives
 
 **Context.** Bank statements carry no stable line id, but the eval needs to name bank records in `truth.json`.
 
-**Decision.** Each data row gets `bnk_<line>` (1-based, header excluded, debits included in the count). Duplicate credit lines, identical on value date, amount, narration and reference, are dropped and recorded.
+**Decision.** Each data row gets `bnk_<line>` (1-based, header excluded, debits included in the count). A credit line is dropped as a duplicate only when every statement field matches an earlier line, running balance and transaction date included: two genuine postings of the same amount on the same day leave different balances. Dropped duplicates record both rows' positions. A line with neither or both of debit and credit is reported as an issue, not skipped.
 
 **Alternatives.** Hash of the line content (two identical genuine credits would collide). An id column (real exports don't have one).
 

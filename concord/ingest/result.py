@@ -11,6 +11,10 @@ class Duplicate:
     dropped_id: str
     identical: bool
     """False when the ids collide but the contents differ; that's also reported as an issue."""
+    kept_index: int
+    """0-based position of the kept row among the input's data rows (or items)."""
+    dropped_index: int
+    """0-based position of the dropped row, so a duplicate can be told apart from its original."""
 
 
 @dataclass(frozen=True)

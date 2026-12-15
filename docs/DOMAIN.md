@@ -141,7 +141,7 @@ A delta that breaks an identity is either explained by linked records or a propo
 | Razorpay recon | `concord.ingest.razorpay_recon` | The API's JSON envelope or a bare item list. Amounts integer paise; timestamps unix seconds. Non-INR rows, float or string amounts and `tax > fee` are rejected with an issue. Unmodelled fields are kept in `raw` and written back unchanged. |
 | Bank statement | `concord.ingest.bank` | CSV `txn_date, value_date, narration, ref_no, debit, credit, balance` (configurable), dates `DD/MM/YYYY`, rupee amounts with optional Indian grouping. Only credit lines are kept; ids are `bnk_<line>` by position. |
 
-Every adapter returns an `IngestResult`: the records, the duplicates it dropped (identical, or same id with different contents, which is also an issue), human-readable issues for rows it rejected, and a count of rows skipped on purpose. Nothing is dropped silently.
+Every adapter returns an `IngestResult`: the records, the duplicates it dropped (identical, or same id with different contents, which is also an issue) with the positions of both rows, human-readable issues for rows it rejected, and a count of rows skipped on purpose (bank debits). A malformed row becomes an issue and never aborts the rest of the file. Nothing is dropped silently.
 
 ### Status of the settlement invariant
 

@@ -18,8 +18,14 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def from_unix(seconds: int) -> datetime:
-    """Convert unix seconds (as used by the Razorpay API) to a UTC datetime."""
-    return datetime.fromtimestamp(seconds, UTC)
+    """Convert unix seconds (as used by the Razorpay API) to a UTC datetime.
+
+    Uses integer arithmetic; out-of-range values raise `ValueError`.
+    """
+    try:
+        return _EPOCH + timedelta(seconds=seconds)
+    except OverflowError:
+        raise ValueError(f"timestamp out of range: {seconds}") from None
 
 
 def to_unix(value: datetime) -> int:
