@@ -163,19 +163,20 @@ Architecture decision records. Each entry: context → decision → alternatives
 
 ## ADR-013: Generator structure and determinism
 
-**Context.** Every dataset must be reproducible from `(preset, seed, N)`, and the eval sweeps one noise knob at a time.
+**Context.** Every dataset must be reproducible from `(preset, seed, N)` on any machine, and the eval sweeps one noise knob at a time.
 
 **Decision.**
-- Randomness comes from named sub-streams, each a `random.Random` seeded with the string `concord:<seed>:<name>` (string seeds hash with SHA-512, so they don't depend on `PYTHONHASHSEED`). Each mechanism draws from its own stream and always draws, even when its probability is 0, so changing one knob doesn't shift unrelated draws.
-- Output order is fixed: ledger by id, recon rows by settlement then time, bank lines by value date. No iteration over sets.
-- Orders run 12 a day by default, so 500 orders span about six weeks and produce about 30 settlements, enough for Loop B to mean something.
-- Settlements follow a T+2 business-day cycle with weekends and a configurable holiday list (the defaults are illustrative, not an official calendar). A settlement whose net would be zero or negative carries forward to the next day.
-- Settlements due after the last order day stay unprocessed (no UTR, no bank credit), as in a real export taken mid-cycle.
-- `check_dataset` reads every dataset back through the real adapters and checks the truth partition and every balance. `make-dataset` refuses to write a dataset that fails it.
+- **Scoped streams.** Randomness comes from `random.Random` streams seeded with the string `concord:<seed>:<scope>:<mechanism>`, where the scope is the entity being generated (`order:17`, `settlement:2026-11-12`, `bank:<settlement id>`). String seeds hash with SHA-512, so they don't depend on `PYTHONHASHSEED`. Each mechanism always draws, even at probability 0. Changing one knob, or one order's fate, therefore never shifts another order's or another mechanism's draws; a test checks that turning disputes off leaves the ledger file and every payment unchanged.
+- **Ids** are derived from `sha256(seed, scope, prefix, n)`, not from a shared stream, so they stay stable too.
+- **Integer sampling.** Order amounts come from a weighted histogram of rupee ranges (`amount_buckets_rupees`) sampled with integer draws. No `exp`/`log`, so the bytes can't differ between C libraries. Mappings such as `method_mix` are sampled in sorted key order, so key order in a config file doesn't matter.
+- **Snapshot day.** Exports are taken on an `as_of` day: the last order day plus `snapshot_lag_days` (default 2) business days, recorded in `truth.meta.as_of`. Follow-up events (refunds, dispute holds and releases) never happen after it. Settlements due after it stay unprocessed (no UTR). Processed settlements whose bank credit would land after it are in transit and not on the statement. Both are `unsettled` exceptions. A final carry whose rows net to zero or less is `unsettled` with its absolute amount at risk, since Razorpay recovers it from a later payout.
+- Orders run 12 a day by default, so 500 orders produce about 30 settlements, enough for Loop B to mean something.
+- Settlements follow a T+2 business-day cycle with weekends and a configurable holiday list (the defaults are illustrative, not an official calendar). A settlement whose net would be zero or negative carries forward.
+- `check_dataset` reads every dataset back through the real adapters and checks the truth partition, every balance, duplicate positions, and that nothing post-dates the snapshot day. `make-dataset` refuses to write a dataset that fails it, and invalid parameters are rejected before generation.
 
-**Alternatives.** One global RNG (simple, but any knob change reshuffles everything). NumPy generators (extra dependency for no gain at this scale).
+**Alternatives.** One global RNG (any knob change reshuffles everything). `lognormvariate` amounts (platform `exp`/`log` can differ by an ulp). NumPy generators (extra dependency for no gain at this scale).
 
-**Consequences.** Floats appear only in the amount draw (`lognormvariate`). `exp`/`log` can differ by an ulp between C libraries, which could in theory flip a rounding; the checked-in fixtures were generated on Windows and are checked on Linux in CI, which would catch it.
+**Consequences.** The generator creates a few `random.Random` objects per order, about 0.7 s for 5,000 orders. The `GENERATOR_VERSION` in `truth.json` changes whenever output for the same parameters changes.
 
 ---
 
@@ -185,7 +186,7 @@ Architecture decision records. Each entry: context → decision → alternatives
 
 **Decision.** A truth **match** is a group whose amounts balance exactly with records that exist: full and split payments; refunds booked in the ledger (the ledger amount is net of refunds, with the refunded amount in `meta`); won disputes (hold and release); batched, UTR-less, garbled or late bank credits. A truth **exception** is anything where the books genuinely disagree or a counterpart is missing: orphans on each side, partial payments, lost disputes, stray adjustments, short bank credits and unprocessed settlements. Duplicated export rows are listed separately.
 
-Ambiguity is not a truth property: a batched credit where two subsets of settlements fit is still one true match. Whether the matcher may auto-accept it is a policy question the eval measures.
+Ambiguity is not a truth property: a batched credit where two subsets of settlements fit is still one true match. But the plan requires the matcher to abstain when more than one subset fits, so the eval (Phase 4) computes ambiguity itself. It enumerates the valid subsets for each Loop B truth match under the matcher's window settings, and scores an auto-accept of an ambiguous case as an **unsafe accept** even when it happens to pick the true subset. Membership accuracy and safe abstention are reported separately.
 
 **Alternatives.** Treat partial refunds as exceptions (the plan lists them as hard Loop A cases, not as books that disagree). Mark ambiguous batches as exceptions (would reward a matcher for guessing less, not for being right).
 

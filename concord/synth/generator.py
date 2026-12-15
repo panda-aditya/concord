@@ -15,6 +15,7 @@ Process (see docs/PLAN.md §6):
    value-date lag, short credits, stray credits, bank charges and duplicated lines.
 """
 
+import hashlib
 import itertools
 import random
 import string
@@ -43,7 +44,7 @@ from concord.synth.calendar import BusinessCalendar
 from concord.synth.config import SynthConfig
 from concord.synth.truth import Truth, TruthDuplicate, TruthException, TruthMatch, TruthMeta
 
-GENERATOR_VERSION = "1"
+GENERATOR_VERSION = "2"
 
 _BASE62 = string.digits + string.ascii_letters
 _UTR_TAIL = string.ascii_lowercase + string.digits
@@ -102,6 +103,8 @@ class _Draft:
     dispute_id: str | None = None
     method: str | None = None
     description: str | None = None
+    card: tuple[str, str, str] | None = None
+    """(network, issuer, type) for card payments."""
 
 
 @dataclass
@@ -135,7 +138,16 @@ class _Generator:
         self.seed = seed
         self.cal = BusinessCalendar(config.holidays)
         self._streams: dict[str, random.Random] = {}
+        self._scope = "global"
+        self._id_counters: dict[str, int] = {}
         self._used_ids: set[str] = set()
+        last_order_day = config.start_date + timedelta(days=config.n_days - 1)
+        self.as_of: date | None = (
+            self.cal.add_business_days(last_order_day, config.snapshot_lag_days)
+            if config.snapshot_cutoff
+            else None
+        )
+        """The day the exports are taken. Nothing after it is processed or on the statement."""
 
         self.ledger: list[LedgerEntry] = []
         self.drafts: list[_Draft] = []
@@ -145,10 +157,19 @@ class _Generator:
 
     # -- randomness ---------------------------------------------------------------------------
 
+    def enter(self, scope: str) -> None:
+        """Start drawing for a new entity (an order, a settlement day, a bank line).
+
+        Streams are keyed by `(seed, scope, mechanism)`, so a change in one order's draws or one
+        knob never shifts the draws of another order or another mechanism.
+        """
+        self._scope = scope
+        self._streams.clear()
+
     def rng(self, name: str) -> random.Random:
         stream = self._streams.get(name)
         if stream is None:
-            stream = random.Random(f"concord:{self.seed}:{name}")
+            stream = random.Random(f"concord:{self.seed}:{self._scope}:{name}")
             self._streams[name] = stream
         return stream
 
@@ -157,9 +178,18 @@ class _Generator:
         return self.rng(name).random() < p
 
     def new_id(self, prefix: str) -> str:
-        r = self.rng("ids")
+        """An id derived from `(seed, scope, prefix, n)`, stable when other entities change."""
+        key = f"{self._scope}:{prefix}"
         while True:
-            candidate = prefix + "".join(r.choice(_BASE62) for _ in range(14))
+            n = self._id_counters.get(key, 0)
+            self._id_counters[key] = n + 1
+            digest = hashlib.sha256(f"concord:{self.seed}:{key}:{n}".encode()).digest()
+            value = int.from_bytes(digest, "big")
+            chars: list[str] = []
+            for _ in range(14):
+                value, digit = divmod(value, 62)
+                chars.append(_BASE62[digit])
+            candidate = prefix + "".join(chars)
             if candidate not in self._used_ids:
                 self._used_ids.add(candidate)
                 return candidate
@@ -167,14 +197,17 @@ class _Generator:
     # -- amounts and time ---------------------------------------------------------------------
 
     def draw_amount(self) -> int:
+        """Order amount in paise. Integer-only sampling, so it's identical on every platform."""
         r = self.rng("amounts")
         if r.random() < self.cfg.price_point_rate:
             return r.choice(self.cfg.price_points_rupees) * 100
-        rupees = r.lognormvariate(self.cfg.amount_log_mean, self.cfg.amount_log_sigma)
-        rupees = min(max(rupees, self.cfg.min_amount_rupees), self.cfg.max_amount_rupees)
+        buckets = self.cfg.amount_buckets_rupees
+        weight, low, high = r.choices(buckets, weights=[b[0] for b in buckets])[0]
+        del weight
+        rupees = r.randint(low, high)
         if r.random() < self.cfg.whole_rupee_rate:
-            return round(rupees) * 100
-        return round(rupees * 100)
+            return rupees * 100
+        return rupees * 100 + r.randrange(100)
 
     def at(self, day: date, start_hour: int, end_hour: int, stream: str) -> datetime:
         seconds = self.rng(stream).randrange((end_hour - start_hour) * 3600)
@@ -184,12 +217,28 @@ class _Generator:
     def ist_date(moment: datetime) -> date:
         return moment.astimezone(IST).date()
 
+    def follow_up(self, after: datetime, days: int, stream: str) -> datetime:
+        """A follow-up event `days` after `after`, but never after the snapshot day."""
+        day = self.ist_date(after) + timedelta(days=days)
+        if self.as_of is not None and day > self.as_of:
+            day = self.as_of
+        moment = self.at(day, 9, 21, stream)
+        return max(moment, after + timedelta(minutes=1))
+
     # -- Loop A: orders, payments, refunds, disputes ----------------------------------------------
 
     def payment(self, order_id: str, receipt: str, amount: int, created: datetime) -> _Draft:
-        methods = list(self.cfg.method_mix)
-        method = self.rng("methods").choices(methods, weights=list(self.cfg.method_mix.values()))[0]
+        methods = sorted(self.cfg.method_mix)
+        r = self.rng("methods")
+        method = r.choices(methods, weights=[self.cfg.method_mix[m] for m in methods])[0]
         fee, tax = fee_and_tax(amount, self.cfg.fee_bps[method], self.cfg.gst_percent)
+        card = None
+        if method == "card":
+            card = (
+                r.choice(("Visa", "MasterCard", "RuPay")),
+                r.choice(("HDFC", "ICIC", "SBIN", "UTIB")),
+                r.choice(("credit", "debit")),
+            )
         return _Draft(
             entity_id=self.new_id("pay_"),
             type=TxnType.PAYMENT,
@@ -202,11 +251,12 @@ class _Generator:
             order_id=order_id,
             order_receipt=receipt,
             method=method,
+            card=card,
         )
 
     def refund(self, pay: _Draft, amount: int) -> _Draft:
         days = self.rng("refunds").randint(1, 10)
-        created = self.at(self.ist_date(pay.created_at) + timedelta(days=days), 9, 21, "refunds")
+        created = self.follow_up(pay.created_at, days, "refunds")
         return _Draft(
             entity_id=self.new_id("rfnd_"),
             type=TxnType.REFUND,
@@ -220,6 +270,7 @@ class _Generator:
             order_receipt=pay.order_receipt,
             payment_id=pay.entity_id,
             method=pay.method,
+            card=pay.card,
         )
 
     def dispute_adjustment(
@@ -227,7 +278,7 @@ class _Generator:
     ) -> _Draft:
         r = self.rng("disputes")
         days = r.randint(3, 15) if hold else r.randint(5, 20)
-        created = self.at(self.ist_date(after) + timedelta(days=days), 10, 18, "disputes")
+        created = self.follow_up(after, days, "disputes")
         verb = "Dispute hold" if hold else "Dispute won, funds released"
         return _Draft(
             entity_id=self.new_id("adj_"),
@@ -272,6 +323,7 @@ class _Generator:
     def orders(self) -> None:
         cfg, noise = self.cfg, self.noise
         for i in range(cfg.n_orders):
+            self.enter(f"order:{i}")
             day = cfg.start_date + timedelta(days=i // cfg.orders_per_day)
             created = self.at(day, 8, 23, "orders")
             amount = self.draw_amount()
@@ -426,11 +478,11 @@ class _Generator:
     def stray_adjustments(self) -> None:
         if not self.drafts:
             return
-        first = min(self.ist_date(d.created_at) for d in self.drafts)
-        r = self.rng("adjustments")
         for offset in range(self.cfg.n_days):
-            day = first + timedelta(days=offset)
-            if not self.cal.is_business_day(day) or r.random() >= self.noise.adjustment_rate:
+            day = self.cfg.start_date + timedelta(days=offset)
+            self.enter(f"adjustment:{day.isoformat()}")
+            r = self.rng("adjustments")
+            if r.random() >= self.noise.adjustment_rate or not self.cal.is_business_day(day):
                 continue
             amount = r.randint(100, 20_000)
             credit = r.random() < 0.5
@@ -463,9 +515,6 @@ class _Generator:
             day = self.cal.add_business_days(self.ist_date(draft.created_at), cfg.settlement_days)
             due[day].append(draft)
 
-        last_order_day = cfg.start_date + timedelta(days=cfg.n_days - 1)
-        first_unprocessed = self.cal.add_business_days(last_order_day, cfg.settlement_days)
-
         txns: list[RazorpayTxn] = []
         settlements: list[Settlement] = []
         pending: list[_Draft] = []
@@ -476,7 +525,8 @@ class _Generator:
             net = sum(d.credit - d.debit for d in pending)
             is_last = day >= last_due and not any(k > day for k in due)
             if pending and (net > 0 or is_last):
-                processed = not (cfg.unprocessed_tail and day >= first_unprocessed) and net > 0
+                self.enter(f"settlement:{day.isoformat()}")
+                processed = net > 0 and (self.as_of is None or day <= self.as_of)
                 txns_here, settlement = self.make_settlement(day, pending, processed)
                 txns.extend(txns_here)
                 settlements.append(settlement)
@@ -505,27 +555,33 @@ class _Generator:
             txn_ids=tuple(sorted(t.entity_id for t in txns)),
         )
         if not processed:
+            if settlement.amount > 0:
+                note = "settlement not processed by the snapshot date; no UTR, no bank credit"
+            else:
+                note = (
+                    f"rows net to {settlement.amount} paise; Razorpay recovers this from a "
+                    "future payout, so no bank credit is due"
+                )
             self.exception(
                 Loop.B,
                 ExceptionCategory.UNSETTLED,
                 (RecordRef(kind=RecordKind.SETTLEMENT, id=settlement_id),),
-                max(settlement.amount, 0),
-                "settlement not processed yet; no UTR and no bank credit",
+                abs(settlement.amount),
+                note,
             )
         return txns, settlement
 
     def make_txn(
         self, d: _Draft, settlement_id: str, utr: str | None, settled_at: datetime | None
     ) -> RazorpayTxn:
-        card = d.method == "card"
-        r = self.rng("card")
+        network, issuer, card_type = d.card or (None, None, None)
         raw: dict[str, JsonValue] = {
             "posted_at": None,
             "description": d.description,
             "notes": [],
-            "card_network": r.choice(("Visa", "MasterCard", "RuPay")) if card else None,
-            "card_issuer": r.choice(("HDFC", "ICIC", "SBIN", "UTIB")) if card else None,
-            "card_type": r.choice(("credit", "debit")) if card else None,
+            "card_network": network,
+            "card_issuer": issuer,
+            "card_type": card_type,
         }
         return RazorpayTxn(
             entity_id=d.entity_id,
@@ -589,27 +645,40 @@ class _Generator:
         while i < len(processed):
             batch = [processed[i]]
             i += 1
-            while (
-                i < len(processed)
-                and len(batch) < 4
-                and self.chance("batching", noise.batching_rate)
-            ):
+            while i < len(processed) and len(batch) < 4:
+                self.enter(f"batch:{processed[i].id}")
+                if not self.chance("batching", noise.batching_rate):
+                    break
                 batch.append(processed[i])
                 i += 1
+            self.enter(f"bank:{batch[0].id}")
             settle_day = self.ist_date(batch[-1].created_at)
             lag = self.rng("lag").randint(0, noise.date_lag_days)
             value_date = self.cal.add_business_days(settle_day, lag)
             amount = sum(s.amount for s in batch)
+            if self.as_of is not None and value_date > self.as_of:
+                for s in batch:
+                    self.exception(
+                        Loop.B,
+                        ExceptionCategory.UNSETTLED,
+                        (RecordRef(kind=RecordKind.SETTLEMENT, id=s.id),),
+                        s.amount,
+                        f"processed; bank credit not on the statement by {self.as_of.isoformat()}",
+                    )
+                continue
             deduction = 0
-            if self.chance("deduction", noise.unexplained_delta_rate):
-                deduction = self.rng("deduction").randint(100, max(100, min(50_000, amount // 10)))
+            if self.chance("deduction", noise.unexplained_delta_rate) and amount > 100:
+                cap = max(100, min(50_000, amount // 10))
+                deduction = self.rng("deduction").randint(100, cap)
                 amount -= deduction
             utr = batch[0].utr
             assert utr is not None
             line_utr: str | None = utr.upper()
-            if self.chance("utr_missing", noise.utr_missing_rate):
+            missing = self.chance("utr_missing", noise.utr_missing_rate)
+            garbled = self.chance("utr_garble", noise.utr_garble_rate)
+            if missing:
                 line_utr = None
-            elif self.chance("utr_garble", noise.utr_garble_rate):
+            elif garbled:
                 line_utr = self.garble(line_utr)
             narration, ref = self.narration_for(line_utr)
             line = BankLine(
@@ -629,12 +698,17 @@ class _Generator:
             return items
         first_day = min(it.line.value_date for it in items)
         last_day = max(it.line.value_date for it in items)
+        if self.as_of is not None:
+            last_day = max(last_day, self.as_of)
         span = (last_day - first_day).days + 1
-        r = self.rng("stray")
-        for _ in range(len(items)):
+        for k in range(len(items)):
+            self.enter(f"stray:{k}")
+            r = self.rng("stray")
             if r.random() >= noise.orphan_rate:
                 continue
             day = self.cal.roll_forward(first_day + timedelta(days=r.randrange(span)))
+            if self.as_of is not None and day > self.as_of:
+                continue
             ref = "".join(r.choice(string.digits) for _ in range(12))
             text = r.choice(_STRAY_NARRATIONS).format(ref=ref, name=r.choice(_NAMES))
             amount = r.randint(5_000, 20_000_000)
@@ -644,15 +718,19 @@ class _Generator:
             )  # fmt: skip
             items.append(_BankItem(line=line, stray=True))
 
-        r = self.rng("charges")
         if self.cfg.bank_charge_lines_per_week:
             day = first_day
             while day <= last_day:
                 if day.weekday() == 0:
+                    self.enter(f"charges:{day.isoformat()}")
+                    r = self.rng("charges")
+                    value_date = self.cal.roll_forward(day)
                     for _ in range(self.cfg.bank_charge_lines_per_week):
+                        if self.as_of is not None and value_date > self.as_of:
+                            break
                         line = BankLine(
                             txn_date=day,
-                            value_date=self.cal.roll_forward(day),
+                            value_date=value_date,
                             narration=r.choice(_CHARGE_NARRATIONS),
                             ref_no="",
                             credit=0,
@@ -669,8 +747,9 @@ class _Generator:
             it.line = replace(it.line, balance=balance)
 
         with_dups: list[_BankItem] = []
-        for it in items:
+        for k, it in enumerate(items):
             with_dups.append(it)
+            self.enter(f"bank-duplicate:{k}")
             if self.chance("duplicates_bank", noise.duplicate_rate):
                 with_dups.append(_BankItem(line=it.line, duplicate_of=len(with_dups) - 1))
         return with_dups
@@ -706,10 +785,12 @@ class _Generator:
                     duplicates.append(
                         TruthDuplicate(
                             record=line_ref,
+                            index=index,
                             duplicate_of=RecordRef(
                                 kind=RecordKind.BANK_CREDIT,
                                 id=bank_line_id(item.duplicate_of + 1),
                             ),
+                            duplicate_of_index=item.duplicate_of,
                         )
                     )
                 continue
@@ -748,6 +829,7 @@ class _Generator:
                 n_orders=self.cfg.n_orders,
                 generator_version=GENERATOR_VERSION,
                 config_hash=self.cfg.config_hash(),
+                as_of=self.as_of,
             ),
             matches=tuple(
                 TruthMatch(id=f"{loop.value}-{n + 1:06d}", loop=loop, members=members)
@@ -783,14 +865,22 @@ class _Generator:
         out: list[R] = []
         for row in rows:
             out.append(row)
+            ref = (
+                RecordRef(kind=RecordKind.LEDGER, id=row.id)
+                if isinstance(row, LedgerEntry)
+                else RecordRef(kind=RecordKind.RAZORPAY_TXN, id=row.entity_id)
+            )
+            self.enter(f"{stream}:{ref.id}")
             if self.chance(stream, self.noise.duplicate_rate):
                 out.append(row)
-                ref = (
-                    RecordRef(kind=RecordKind.LEDGER, id=row.id)
-                    if isinstance(row, LedgerEntry)
-                    else RecordRef(kind=RecordKind.RAZORPAY_TXN, id=row.entity_id)
+                duplicates.append(
+                    TruthDuplicate(
+                        record=ref,
+                        index=len(out) - 1,
+                        duplicate_of=ref,
+                        duplicate_of_index=len(out) - 2,
+                    )
                 )
-                duplicates.append(TruthDuplicate(record=ref, duplicate_of=ref))
         return out
 
 

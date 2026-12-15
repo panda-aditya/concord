@@ -3,8 +3,9 @@
     "preset": "realistic",
     "seed": 0,
     "n_orders": 60,
-    "generator_version": "1",
-    "config_hash": "1d3a157ca1d4890bce6b716cefbb83855eb22a3ff895d367370871c43966ce71"
+    "generator_version": "2",
+    "config_hash": "94e6aa70c0883b4fc521506b5b4dbd5668828dda3c466fc72995e9b45e3f1c53",
+    "as_of": "2026-11-11"
   },
   "matches": [
     {
@@ -13,11 +14,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000001"
+          "id": "L-000002"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_t9ebKBieKt5qED"
+          "id": "pay_ByzxXPXJKD5tAv"
         }
       ]
     },
@@ -27,11 +28,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000002"
+          "id": "L-000003"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_krR7PfvyjStKWS"
+          "id": "pay_xyUKFFkkfUyQAv"
         }
       ]
     },
@@ -41,11 +42,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000003"
+          "id": "L-000004"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_1GJY9WjjW51y5r"
+          "id": "pay_d4ZrW7MEDACGmQ"
         }
       ]
     },
@@ -55,11 +56,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000004"
+          "id": "L-000005"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_TVMmmiAdUWjuWw"
+          "id": "pay_WfnZtdZEiTUdzb"
         }
       ]
     },
@@ -69,11 +70,15 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000005"
+          "id": "L-000006"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_hsZgdS109cISwy"
+          "id": "pay_6KBr9IdZYcwCmT"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_mcdvVnF59rEt2J"
         }
       ]
     },
@@ -83,11 +88,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000006"
+          "id": "L-000007"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_7ItNbbV6kEgvpt"
+          "id": "pay_8PEXuUGxhsjsS8"
         }
       ]
     },
@@ -97,11 +102,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000007"
+          "id": "L-000008"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_zzwYMBs7fgnkNO"
+          "id": "pay_9xx32XdApjtzmq"
         }
       ]
     },
@@ -111,11 +116,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000008"
+          "id": "L-000009"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_sLT5BEQ3NzPdx5"
+          "id": "pay_F8c7AJeAlMoU6I"
         }
       ]
     },
@@ -125,11 +130,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000009"
+          "id": "L-000010"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_PXYxRUbGS0RuB3"
+          "id": "pay_6AJCp6pp5qXp8K"
         }
       ]
     },
@@ -139,11 +144,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000010"
+          "id": "L-000011"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_mgNOPARTDQRFl3"
+          "id": "pay_ctGadGPBZYkcrV"
         }
       ]
     },
@@ -153,11 +158,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000011"
+          "id": "L-000012"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_UnrwaUf4i5cctN"
+          "id": "pay_6Honq4qO1HnDzQ"
         }
       ]
     },
@@ -167,11 +172,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000012"
+          "id": "L-000013"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_z4u7I3Os1XlI6M"
+          "id": "pay_X2KTcFZVaJ5Zwe"
         }
       ]
     },
@@ -181,11 +186,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000013"
+          "id": "L-000014"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_GnJeygofEuyvkW"
+          "id": "pay_ENwKMSsQ6mOrQW"
         }
       ]
     },
@@ -195,11 +200,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000014"
+          "id": "L-000015"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_z7OIbIp6gLWYzq"
+          "id": "pay_ZYWRVFnfGVnUUc"
         }
       ]
     },
@@ -209,11 +214,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000015"
+          "id": "L-000017"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_I5IwP2kc4Vl63v"
+          "id": "pay_ysfue7rGnVfsGq"
         }
       ]
     },
@@ -223,11 +228,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000016"
+          "id": "L-000018"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_Umr5bLJJBCAVYt"
+          "id": "pay_UFhwazw7JYnPYT"
         }
       ]
     },
@@ -237,11 +242,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000017"
+          "id": "L-000019"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_yFnxcDIeTgEgm2"
+          "id": "pay_1t3grRqzWfAZXh"
         }
       ]
     },
@@ -251,11 +256,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000018"
+          "id": "L-000020"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_XzwL9md2hAKzBP"
+          "id": "pay_iTJHr195sVNd31"
         }
       ]
     },
@@ -265,11 +270,19 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000019"
+          "id": "L-000021"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_Yaczexe47F3EMT"
+          "id": "pay_l8BrDZ5b2SiYYO"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "adj_TFkOYinRYAyqbK"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "adj_jfsSH2J48S822e"
         }
       ]
     },
@@ -279,11 +292,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000020"
+          "id": "L-000022"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_AVgQodSMiVo88S"
+          "id": "pay_fYS3nlu7zfDcqA"
         }
       ]
     },
@@ -293,11 +306,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000021"
+          "id": "L-000024"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_DWRss3mazR3QNS"
+          "id": "pay_BaFPWcD54mpEdx"
         }
       ]
     },
@@ -307,11 +320,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000022"
+          "id": "L-000025"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_gCanz2iksWkEo7"
+          "id": "pay_IEOoZJJ1OT37Kh"
         }
       ]
     },
@@ -321,15 +334,15 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000023"
+          "id": "L-000026"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_Wl7ZzBsmYaGxTq"
+          "id": "pay_QyShDCAGsKQ6vD"
         },
         {
           "kind": "razorpay_txn",
-          "id": "rfnd_FiX5PpoTskgtcx"
+          "id": "rfnd_WcqqEWYzJqBUOm"
         }
       ]
     },
@@ -339,11 +352,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000024"
+          "id": "L-000027"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_RqXwL3oAvt7r2F"
+          "id": "pay_YOl40urP12AVF5"
         }
       ]
     },
@@ -353,11 +366,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000025"
+          "id": "L-000028"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_23pFojOTDm91z1"
+          "id": "pay_LfB9qnOKkwiTQ1"
         }
       ]
     },
@@ -367,11 +380,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000026"
+          "id": "L-000029"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_zW132sAqEC93sS"
+          "id": "pay_tdVaiq86HkQse9"
         }
       ]
     },
@@ -381,11 +394,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000027"
+          "id": "L-000030"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_HY4Yr5khePmxuM"
+          "id": "pay_NtpCSD25mMMNLB"
         }
       ]
     },
@@ -395,11 +408,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000028"
+          "id": "L-000031"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_j2jFTlJlDqOEpg"
+          "id": "pay_AypHRhCLaocYgp"
         }
       ]
     },
@@ -409,11 +422,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000029"
+          "id": "L-000032"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_eICt15EpJJtIpB"
+          "id": "pay_qL4PZMVMDBqUHK"
         }
       ]
     },
@@ -423,11 +436,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000030"
+          "id": "L-000033"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_CNKIuVWirW29ve"
+          "id": "pay_P9XkegO8rZrAzT"
         }
       ]
     },
@@ -437,11 +450,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000031"
+          "id": "L-000034"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_DSveXlZtTgzAvz"
+          "id": "pay_r8T8LLGqZH4FEA"
         }
       ]
     },
@@ -451,11 +464,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000032"
+          "id": "L-000035"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_jug5ftejBBrT9d"
+          "id": "pay_ZjIBtoTqaZDT3k"
         }
       ]
     },
@@ -465,11 +478,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000033"
+          "id": "L-000036"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_3yu9BE5fGTKcUV"
+          "id": "pay_zl27g4gVCTJOhR"
         }
       ]
     },
@@ -479,15 +492,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000035"
+          "id": "L-000037"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_LI4LqpKp7Mw3Bk"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "rfnd_igq9vhvYJPcDed"
+          "id": "pay_m25cuBFIKkAVQk"
         }
       ]
     },
@@ -497,11 +506,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000036"
+          "id": "L-000038"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_IssuWmNAaiO48j"
+          "id": "pay_z2RR2lyxgGCLDA"
         }
       ]
     },
@@ -511,11 +520,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000038"
+          "id": "L-000039"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_C2BLlgoRZWhH0s"
+          "id": "pay_kAEKN4B5t3NYRY"
         }
       ]
     },
@@ -525,11 +534,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000039"
+          "id": "L-000040"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_T9cmypNjxGBNBl"
+          "id": "pay_kQr67TmBlYu9lW"
         }
       ]
     },
@@ -539,11 +548,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000040"
+          "id": "L-000041"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_oTj2tMBCCElvK1"
+          "id": "pay_GxTjcucLvmXqU5"
         }
       ]
     },
@@ -553,11 +562,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000041"
+          "id": "L-000042"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_38XW2pc3M8cg0z"
+          "id": "pay_NVjNinwdQMGqCa"
         }
       ]
     },
@@ -567,15 +576,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000042"
+          "id": "L-000043"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_pUh8zXvTQr1SWD"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "rfnd_aXVONRZTuGLlTx"
+          "id": "pay_YKx7MEvqX5Pjkf"
         }
       ]
     },
@@ -585,11 +590,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000043"
+          "id": "L-000044"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_hVAeGNAk683XSA"
+          "id": "pay_3SlCTSfzBAXvBt"
         }
       ]
     },
@@ -599,15 +604,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000044"
+          "id": "L-000046"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_Wj0Ox8w0yuFRxb"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "rfnd_NVPRhlitaw2cPZ"
+          "id": "pay_c9Vw08iJB1OCdQ"
         }
       ]
     },
@@ -617,11 +618,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000045"
+          "id": "L-000047"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_YKDb4Ydu6Xh2v3"
+          "id": "pay_E4n6xpAjp02lEJ"
         }
       ]
     },
@@ -631,11 +632,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000046"
+          "id": "L-000048"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_anzVNAF7APL941"
+          "id": "pay_JkqvRuPk3JaeP3"
         }
       ]
     },
@@ -645,11 +646,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000047"
+          "id": "L-000049"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_DCgC4nnmtfTpyx"
+          "id": "pay_AHCuF3Brlmwdtz"
         }
       ]
     },
@@ -659,11 +660,19 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000048"
+          "id": "L-000050"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_B6GO2uHJEdPqsa"
+          "id": "pay_fs3n8UNZpazVX8"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_63tcKu3yuNo03n"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_KPrKhOmP47KzI4"
         }
       ]
     },
@@ -673,11 +682,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000049"
+          "id": "L-000051"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_WfM1mXT9hXB1pg"
+          "id": "pay_YbqjcuC98AYasZ"
         }
       ]
     },
@@ -687,11 +696,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000050"
+          "id": "L-000052"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_YC3Fuw0OjhU0Ti"
+          "id": "pay_I5ABjIKezOW12R"
         }
       ]
     },
@@ -701,11 +710,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000051"
+          "id": "L-000053"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_C6uDKzcC9MzBoR"
+          "id": "pay_OIePoibs9ANeoT"
         }
       ]
     },
@@ -715,11 +724,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000052"
+          "id": "L-000054"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_OqyxJCfTowOD4B"
+          "id": "pay_oe1e6XLZZAxFKU"
         }
       ]
     },
@@ -729,11 +738,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000053"
+          "id": "L-000055"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_IqbV2ZQk4TkB5P"
+          "id": "pay_GC7NwUZwyh8Nif"
         }
       ]
     },
@@ -743,11 +752,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000054"
+          "id": "L-000056"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_8n6Cb3QjRtFUA7"
+          "id": "pay_u4zqLGpIMg5OSD"
         }
       ]
     },
@@ -757,11 +766,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000055"
+          "id": "L-000057"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_IJ6sYwo9VZQ8QE"
+          "id": "pay_R4ERvT8gwjuhAt"
         }
       ]
     },
@@ -771,11 +780,11 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000056"
+          "id": "L-000058"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_nSdN29aVDiaZ9n"
+          "id": "pay_DSKNo5Fp1Y5248"
         }
       ]
     },
@@ -785,11 +794,19 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000057"
+          "id": "L-000059"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_Uut0rDbwlCkc3Z"
+          "id": "pay_270y3leVlM7r4U"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_zKgCf30jmTMnjo"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_BhcsdRPBSiIZ82"
         }
       ]
     },
@@ -799,39 +816,15 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000058"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "pay_M3rkfTWfyn9poG"
-        }
-      ]
-    },
-    {
-      "id": "A-000057",
-      "loop": "A",
-      "members": [
-        {
-          "kind": "ledger",
-          "id": "L-000059"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "pay_UTeIqImw9tKJ5W"
-        }
-      ]
-    },
-    {
-      "id": "A-000058",
-      "loop": "A",
-      "members": [
-        {
-          "kind": "ledger",
           "id": "L-000060"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_gljZ3oJOEhRDfW"
+          "id": "pay_OBY7CKOjBckNHI"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_FbJU5sq8vK8jXl"
         }
       ]
     },
@@ -841,7 +834,7 @@
       "members": [
         {
           "kind": "settlement",
-          "id": "setl_9dmFNrIJfs0V4g"
+          "id": "setl_db8oEHBrMaarit"
         },
         {
           "kind": "bank_credit",
@@ -855,7 +848,7 @@
       "members": [
         {
           "kind": "settlement",
-          "id": "setl_9BXdEglBJlo7G4"
+          "id": "setl_54EWTAi2omt8RG"
         },
         {
           "kind": "bank_credit",
@@ -869,7 +862,7 @@
       "members": [
         {
           "kind": "settlement",
-          "id": "setl_p9YddxrhjpyPlY"
+          "id": "setl_5KXVWZNs1Vh98d"
         },
         {
           "kind": "bank_credit",
@@ -883,7 +876,7 @@
       "members": [
         {
           "kind": "settlement",
-          "id": "setl_BEo7VOBhRdy9tl"
+          "id": "setl_tMcNAthZMY43Iy"
         },
         {
           "kind": "bank_credit",
@@ -900,10 +893,10 @@
       "records": [
         {
           "kind": "ledger",
-          "id": "L-000034"
+          "id": "L-000001"
         }
       ],
-      "amount_at_risk": 313400,
+      "amount_at_risk": 102000,
       "note": "never paid"
     },
     {
@@ -913,42 +906,97 @@
       "records": [
         {
           "kind": "ledger",
-          "id": "L-000037"
+          "id": "L-000016"
         },
         {
           "kind": "razorpay_txn",
-          "id": "pay_ceH1xGtD5pRc2V"
+          "id": "pay_VO8kWiAPQVoFSQ"
         }
       ],
-      "amount_at_risk": 53550,
-      "note": "paid 22950 of 76500 paise"
+      "amount_at_risk": 3380,
+      "note": "paid 30420 of 33800 paise"
     },
     {
       "id": "X-000003",
-      "loop": "B",
-      "category": "unsettled",
+      "loop": "A",
+      "category": "orphan_payment",
       "records": [
         {
-          "kind": "settlement",
-          "id": "setl_VBiHEz5PCZsA3N"
+          "kind": "razorpay_txn",
+          "id": "pay_NtD5Mf8Y7DXPKs"
         }
       ],
-      "amount_at_risk": 5205491,
-      "note": "settlement not processed yet; no UTR and no bank credit"
+      "amount_at_risk": 149900,
+      "note": "payment with no ledger entry"
     },
     {
       "id": "X-000004",
+      "loop": "A",
+      "category": "partial_payment",
+      "records": [
+        {
+          "kind": "ledger",
+          "id": "L-000045"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_mylnksOYXXzwdl"
+        }
+      ],
+      "amount_at_risk": 56746,
+      "note": "paid 132407 of 189153 paise"
+    },
+    {
+      "id": "X-000005",
       "loop": "B",
       "category": "unsettled",
       "records": [
         {
           "kind": "settlement",
-          "id": "setl_oshOCLF2ocNuIh"
+          "id": "setl_6ZzRtnLGlgwVbi"
         }
       ],
-      "amount_at_risk": 0,
-      "note": "settlement not processed yet; no UTR and no bank credit"
+      "amount_at_risk": 252700,
+      "note": "rows net to -252700 paise; Razorpay recovers this from a future payout, so no bank credit is due"
+    },
+    {
+      "id": "X-000006",
+      "loop": "B",
+      "category": "unsettled",
+      "records": [
+        {
+          "kind": "settlement",
+          "id": "setl_RyjcTFY9OLFFky"
+        }
+      ],
+      "amount_at_risk": 3247803,
+      "note": "processed; bank credit not on the statement by 2026-11-11"
     }
   ],
-  "duplicates": []
+  "duplicates": [
+    {
+      "record": {
+        "kind": "ledger",
+        "id": "L-000001"
+      },
+      "index": 1,
+      "duplicate_of": {
+        "kind": "ledger",
+        "id": "L-000001"
+      },
+      "duplicate_of_index": 0
+    },
+    {
+      "record": {
+        "kind": "razorpay_txn",
+        "id": "pay_BaFPWcD54mpEdx"
+      },
+      "index": 16,
+      "duplicate_of": {
+        "kind": "razorpay_txn",
+        "id": "pay_BaFPWcD54mpEdx"
+      },
+      "duplicate_of_index": 15
+    }
+  ]
 }

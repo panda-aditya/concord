@@ -74,11 +74,19 @@ class SynthConfig(BaseModel):
         default_factory=lambda: {"upi": 0.55, "card": 0.25, "netbanking": 0.12, "wallet": 0.08}
     )
 
-    amount_log_mean: float = 7.2
-    """Mean of log(order amount in rupees); e^7.2 ≈ ₹1,340."""
-    amount_log_sigma: float = 0.9
-    min_amount_rupees: int = 10
-    max_amount_rupees: int = 200_000
+    amount_buckets_rupees: tuple[tuple[int, int, int], ...] = (
+        (5, 10, 199),
+        (12, 200, 499),
+        (20, 500, 999),
+        (25, 1_000, 1_999),
+        (18, 2_000, 3_999),
+        (11, 4_000, 7_999),
+        (6, 8_000, 19_999),
+        (2, 20_000, 59_999),
+        (1, 60_000, 200_000),
+    )
+    """Order amount histogram as (weight, min rupees, max rupees): many small, few large,
+    median around ₹1,500. Integer-only, so sampling is identical on every platform."""
     price_points_rupees: tuple[int, ...] = (199, 299, 499, 799, 999, 1499, 1999, 2499)
     price_point_rate: Prob = 0.3
     """Share of orders priced at a catalogue price point. Higher means more equal amounts."""
@@ -92,8 +100,11 @@ class SynthConfig(BaseModel):
     ledger_order_id_rate: Prob = 1.0
     """Chance the ledger records the Razorpay order id in its metadata."""
     dispute_win_rate: Prob = 0.6
-    unprocessed_tail: bool = True
-    """Leave settlements due after the last order day unprocessed (no UTR, no bank credit)."""
+    snapshot_cutoff: bool = True
+    """Take the exports on a snapshot day: later settlements stay unprocessed (no UTR) and later
+    bank credits are not on the statement yet."""
+    snapshot_lag_days: int = Field(default=2, ge=0, le=30)
+    """Snapshot day = last order day + this many business days."""
 
     opening_balance_paise: int = 50_000_000
     bank_charge_lines_per_week: int = 1
@@ -198,7 +209,7 @@ def preset_config(name: str, n_orders: int) -> SynthConfig:
         base = PRESETS[name]
     except KeyError:
         raise ValueError(f"unknown preset {name!r}; choose from {sorted(PRESETS)}") from None
-    return base.model_copy(update={"n_orders": n_orders})
+    return SynthConfig.model_validate({**base.model_dump(), "n_orders": n_orders})
 
 
 def clean_config(n_orders: int) -> SynthConfig:
@@ -208,7 +219,7 @@ def clean_config(n_orders: int) -> SynthConfig:
         n_orders=n_orders,
         split_payment_rate=0.02,
         partial_payment_rate=0.0,
-        unprocessed_tail=False,
+        snapshot_cutoff=False,
         bank_charge_lines_per_week=0,
         noise=NoiseConfig(),
     )

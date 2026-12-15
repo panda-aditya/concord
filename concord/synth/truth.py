@@ -1,5 +1,7 @@
 """Ground truth emitted alongside every synthetic dataset (`truth.json`)."""
 
+from datetime import date
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from concord.models import ExceptionCategory, Loop, RecordRef
@@ -29,10 +31,16 @@ class TruthException(_Frozen):
 
 
 class TruthDuplicate(_Frozen):
-    """A duplicated export row. Ingest must drop it; it must never be matched."""
+    """A duplicated export row. Ingest must drop it; it must never be matched.
+
+    For ledger and recon rows the copy has the same id as the original, so the 0-based row
+    positions in the export (`index`, `duplicate_of_index`) are what tell them apart.
+    """
 
     record: RecordRef
+    index: int = Field(ge=0, strict=True)
     duplicate_of: RecordRef
+    duplicate_of_index: int = Field(ge=0, strict=True)
 
 
 class TruthMeta(_Frozen):
@@ -41,6 +49,8 @@ class TruthMeta(_Frozen):
     n_orders: int
     generator_version: str
     config_hash: str
+    as_of: date | None
+    """Snapshot day of the exports (IST); None when the dataset has no cutoff."""
 
 
 class Truth(_Frozen):

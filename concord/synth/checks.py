@@ -14,8 +14,15 @@
 
 from collections import Counter
 from collections.abc import Iterable
+from datetime import date, datetime
 
-from concord.ingest import derive_settlements, parse_bank_csv, parse_ledger_csv, parse_recon_json
+from concord.ingest import (
+    IST,
+    derive_settlements,
+    parse_bank_csv,
+    parse_ledger_csv,
+    parse_recon_json,
+)
 from concord.models import Loop, RazorpayTxn, RecordKind, RecordRef, TxnType
 from concord.synth.generator import SynthDataset, fee_and_tax
 from concord.synth.writer import dataset_texts
@@ -29,6 +36,10 @@ def signed_gross(txn: RazorpayTxn) -> int:
     if txn.type is TxnType.REFUND:
         return -txn.amount
     return txn.credit - txn.debit
+
+
+def ist_date(moment: datetime) -> date:
+    return moment.astimezone(IST).date()
 
 
 def _refs(kind: RecordKind, ids: Iterable[str]) -> set[RecordRef]:
@@ -53,11 +64,22 @@ def check_dataset(dataset: SynthDataset) -> list[str]:
 
     truth = dataset.truth
     dropped = Counter(
-        [RecordRef(kind=RecordKind.LEDGER, id=d.dropped_id) for d in ledger.duplicates]
-        + [RecordRef(kind=RecordKind.RAZORPAY_TXN, id=d.dropped_id) for d in recon.duplicates]
-        + [RecordRef(kind=RecordKind.BANK_CREDIT, id=d.dropped_id) for d in bank.duplicates]
+        [
+            (RecordKind.LEDGER, d.dropped_id, d.dropped_index, d.kept_index)
+            for d in ledger.duplicates
+        ]
+        + [
+            (RecordKind.RAZORPAY_TXN, d.dropped_id, d.dropped_index, d.kept_index)
+            for d in recon.duplicates
+        ]
+        + [
+            (RecordKind.BANK_CREDIT, d.dropped_id, d.dropped_index, d.kept_index)
+            for d in bank.duplicates
+        ]
     )
-    expected = Counter(d.record for d in truth.duplicates)
+    expected = Counter(
+        (d.record.kind, d.record.id, d.index, d.duplicate_of_index) for d in truth.duplicates
+    )
     if dropped != expected:
         problems.append(f"duplicates dropped by ingest {dropped} != truth {expected}")
 
@@ -134,6 +156,23 @@ def check_dataset(dataset: SynthDataset) -> list[str]:
             original.txn_ids,
         ):
             problems.append(f"{original.id}: derived settlement differs from generated")
+
+    as_of = truth.meta.as_of
+    if as_of is not None:
+        late_bank = [b.id for b in bank.records if b.value_date > as_of]
+        late_settled = [
+            t.entity_id
+            for t in recon.records
+            if t.settled_at is not None and ist_date(t.settled_at) > as_of
+        ]
+        late_rows = [t.entity_id for t in recon.records if ist_date(t.created_at) > as_of]
+        for label, late in (
+            ("bank credits", late_bank),
+            ("settled rows", late_settled),
+            ("recon rows", late_rows),
+        ):
+            if late:
+                problems.append(f"{len(late)} {label} after the snapshot day {as_of}")
 
     cfg = dataset.config
     for txn in recon.records:

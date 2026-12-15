@@ -111,3 +111,69 @@ def test_cli_writes_dataset(tmp_path: Path) -> None:
     assert main(["make-dataset", "--preset", "easy", "--n", "50", "--out", str(again)]) == 0
     for name in DATASET_FILES:
         assert (out / name).read_bytes() == (again / name).read_bytes()
+
+
+def test_one_knob_leaves_unrelated_draws_alone() -> None:
+    base = preset_config("realistic", 400)
+    no_disputes = base.model_copy(
+        update={"noise": base.noise.model_copy(update={"dispute_rate": 0.0})}
+    )
+    a = generate(base, seed=4)
+    b = generate(no_disputes, seed=4)
+    assert dataset_texts(a)["ledger.csv"] == dataset_texts(b)["ledger.csv"]
+
+    def payments(ds: object) -> set[tuple[str, int, str]]:
+        return {
+            (t.entity_id, t.amount, t.created_at.isoformat())
+            for t in ds.recon_rows  # type: ignore[attr-defined]
+            if t.type.value == "payment"
+        }
+
+    assert payments(a) == payments(b)
+    assert any(t.dispute_id for t in a.recon_rows)
+    assert not any(t.dispute_id for t in b.recon_rows)
+
+
+def test_method_mix_order_does_not_change_output() -> None:
+    base = preset_config("easy", 200)
+    reordered = base.model_copy(
+        update={"method_mix": dict(reversed(list(base.method_mix.items())))}
+    )
+    assert (
+        dataset_texts(generate(base, 1))["recon.json"]
+        == dataset_texts(generate(reordered, 1))["recon.json"]
+    )
+
+
+@pytest.mark.parametrize("n", [0, -1, 1_000_001])
+def test_invalid_order_counts_are_rejected(n: int) -> None:
+    with pytest.raises(ValueError, match="n_orders"):
+        preset_config("easy", n)
+    with pytest.raises(SystemExit):
+        main(["make-dataset", "--preset", "easy", "--n", str(n)])
+
+
+def test_snapshot_day_bounds_the_exports() -> None:
+    dataset = generate(preset_config("realistic", 600), seed=2)
+    as_of = dataset.truth.meta.as_of
+    assert as_of is not None
+    assert all(line.value_date <= as_of for line in dataset.bank_lines)
+    unsettled = [e for e in dataset.truth.exceptions if e.category is ExceptionCategory.UNSETTLED]
+    assert unsettled
+    assert all(e.amount_at_risk > 0 for e in unsettled)
+
+
+def test_tiny_payouts_never_go_negative() -> None:
+    from concord.synth import NoiseConfig, SynthConfig
+
+    config = SynthConfig(
+        n_orders=1,
+        price_points_rupees=(1,),
+        price_point_rate=1.0,
+        snapshot_cutoff=False,
+        noise=NoiseConfig(unexplained_delta_rate=1.0),
+    )
+    for seed in range(20):
+        dataset = generate(config, seed)
+        assert all(line.credit >= 0 for line in dataset.bank_lines)
+        assert check_dataset(dataset) == []

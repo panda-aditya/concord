@@ -24,10 +24,53 @@
       "netbanking": 0.12,
       "wallet": 0.08
     },
-    "amount_log_mean": 7.2,
-    "amount_log_sigma": 0.9,
-    "min_amount_rupees": 10,
-    "max_amount_rupees": 200000,
+    "amount_buckets_rupees": [
+      [
+        5,
+        10,
+        199
+      ],
+      [
+        12,
+        200,
+        499
+      ],
+      [
+        20,
+        500,
+        999
+      ],
+      [
+        25,
+        1000,
+        1999
+      ],
+      [
+        18,
+        2000,
+        3999
+      ],
+      [
+        11,
+        4000,
+        7999
+      ],
+      [
+        6,
+        8000,
+        19999
+      ],
+      [
+        2,
+        20000,
+        59999
+      ],
+      [
+        1,
+        60000,
+        200000
+      ]
+    ],
     "price_points_rupees": [
       199,
       299,
@@ -44,7 +87,8 @@
     "partial_payment_rate": 0.0,
     "ledger_order_id_rate": 1.0,
     "dispute_win_rate": 0.6,
-    "unprocessed_tail": true,
+    "snapshot_cutoff": true,
+    "snapshot_lag_days": 2,
     "opening_balance_paise": 50000000,
     "bank_charge_lines_per_week": 1,
     "noise": {

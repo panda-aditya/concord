@@ -6,10 +6,10 @@ How Concord's numbers are measured. The synthetic generator emits ground truth (
 
 `truth.json` for a dataset (model: `concord.synth.truth.Truth`) contains:
 
-- `meta`: preset, seed, number of orders, generator version and config hash.
+- `meta`: preset, seed, number of orders, generator version, config hash and the snapshot day (`as_of`) the exports were taken on.
 - `matches`: groups of records that truly belong together and balance to the paise. Loop A groups hold one ledger entry and its recon rows (payments, refunds, dispute hold and release). Loop B groups hold one or more settlements and the bank credit that paid them out.
 - `exceptions`: records that must **not** be auto-matched as reconciled, each with its loop, category (see `docs/DOMAIN.md`), the ₹ at risk in paise and a note. Auto-matching any of them as reconciled is a false positive.
-- `duplicates`: duplicated export rows. Ingest must drop them; matching one is a false positive.
+- `duplicates`: duplicated export rows, with the 0-based row positions of the copy and the original (a ledger or recon copy has the same id as its original). Ingest must drop them; matching one is a false positive.
 
 Every record in the files belongs to exactly one match or exception per loop. `concord.synth.checks.check_dataset` verifies this, and that every true match balances, by reading the files through the real ingest adapters.
 
@@ -27,7 +27,7 @@ What counts as a match and what counts as an exception (ADR-014):
 | Razorpay adjustment with no ledger counterpart | `adjustment` |
 | Bank credit short of its settlements | `unexplained_deduction` |
 | Bank credit with no settlement | `orphan_bank_credit` |
-| Settlement not yet processed | `unsettled` |
+| Settlement not processed by the snapshot day, credit still in transit, or a negative carry | `unsettled` |
 
 ## Datasets
 

@@ -12,7 +12,10 @@ def _make_dataset(args: argparse.Namespace) -> int:
     preset: str = args.preset
     n: int = args.n
     seed: int = args.seed
-    config = clean_config(n) if preset == "clean" else preset_config(preset, n)
+    try:
+        config = clean_config(n) if preset == "clean" else preset_config(preset, n)
+    except ValueError as exc:
+        raise SystemExit(f"invalid dataset parameters: {exc}") from None
     dataset = generate(config, seed)
     problems = check_dataset(dataset)
     if problems:
