@@ -158,3 +158,47 @@ Architecture decision records. Each entry: context → decision → alternatives
 **Alternatives.** Follow the plan's names exactly (shadowing `Exception` invites bugs in `except` clauses).
 
 **Consequences.** The dashboard and API use these names.
+
+---
+
+## ADR-013: Generator structure and determinism
+
+**Context.** Every dataset must be reproducible from `(preset, seed, N)`, and the eval sweeps one noise knob at a time.
+
+**Decision.**
+- Randomness comes from named sub-streams, each a `random.Random` seeded with the string `concord:<seed>:<name>` (string seeds hash with SHA-512, so they don't depend on `PYTHONHASHSEED`). Each mechanism draws from its own stream and always draws, even when its probability is 0, so changing one knob doesn't shift unrelated draws.
+- Output order is fixed: ledger by id, recon rows by settlement then time, bank lines by value date. No iteration over sets.
+- Orders run 12 a day by default, so 500 orders span about six weeks and produce about 30 settlements, enough for Loop B to mean something.
+- Settlements follow a T+2 business-day cycle with weekends and a configurable holiday list (the defaults are illustrative, not an official calendar). A settlement whose net would be zero or negative carries forward to the next day.
+- Settlements due after the last order day stay unprocessed (no UTR, no bank credit), as in a real export taken mid-cycle.
+- `check_dataset` reads every dataset back through the real adapters and checks the truth partition and every balance. `make-dataset` refuses to write a dataset that fails it.
+
+**Alternatives.** One global RNG (simple, but any knob change reshuffles everything). NumPy generators (extra dependency for no gain at this scale).
+
+**Consequences.** Floats appear only in the amount draw (`lognormvariate`). `exp`/`log` can differ by an ulp between C libraries, which could in theory flip a rounding; the checked-in fixtures were generated on Windows and are checked on Linux in CI, which would catch it.
+
+---
+
+## ADR-014: What ground truth calls a match
+
+**Context.** Some cases are hard but arithmetically exact; others must go to a human. The eval needs one rule.
+
+**Decision.** A truth **match** is a group whose amounts balance exactly with records that exist: full and split payments; refunds booked in the ledger (the ledger amount is net of refunds, with the refunded amount in `meta`); won disputes (hold and release); batched, UTR-less, garbled or late bank credits. A truth **exception** is anything where the books genuinely disagree or a counterpart is missing: orphans on each side, partial payments, lost disputes, stray adjustments, short bank credits and unprocessed settlements. Duplicated export rows are listed separately.
+
+Ambiguity is not a truth property: a batched credit where two subsets of settlements fit is still one true match. Whether the matcher may auto-accept it is a policy question the eval measures.
+
+**Alternatives.** Treat partial refunds as exceptions (the plan lists them as hard Loop A cases, not as books that disagree). Mark ambiguous batches as exceptions (would reward a matcher for guessing less, not for being right).
+
+**Consequences.** The `partial_refund` and `fee_anomaly` categories exist for the matcher and agent to use, but the generator doesn't produce them as truth exceptions yet. A fee-anomaly knob can be added when the S2 fee check needs test data (Phase 3).
+
+---
+
+## ADR-015: Bank-side conventions in the generator
+
+**Context.** Real narrations vary by bank, and a batched payout carries one reference.
+
+**Decision.** Narrations come from a handful of NEFT/RTGS templates naming the payer (`RAZORPAY SOFTWARE PVT LTD`), with the UTR upper-cased as banks print it, and the same UTR in the `ref_no` column half the time. A batched credit carries the first settlement's UTR. Narration noise truncates, re-cases or prefixes the text, which can cut the UTR off. Stray credits (IMPS/UPI from other payers, interest) and weekly bank charges (debits, skipped by ingest) fill out the statement.
+
+**Alternatives.** Per-bank formats (more realism than the matcher needs now; can be added as templates).
+
+**Consequences.** UTR matching has to cope with case, truncation and one UTR standing for several settlements.

@@ -1,0 +1,214 @@
+"""Generator configuration: business parameters, the noise model and difficulty presets.
+
+Floats are allowed here (probabilities and distribution parameters). Nothing in this module is
+money: amounts are drawn from these parameters and converted to int paise in the generator.
+"""
+
+import hashlib
+import json
+from datetime import date
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Prob = Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class NoiseConfig(BaseModel):
+    """Noise knobs, each a probability (0 to 1) except `date_lag_days`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    batching_rate: Prob = 0.0
+    """Chance that the next settlement is credited in the same bank line as the previous one."""
+    utr_missing_rate: Prob = 0.0
+    """Chance a settlement's bank line carries no UTR, neither in the narration nor the ref."""
+    utr_garble_rate: Prob = 0.0
+    """Chance the UTR on a bank line has two adjacent characters swapped or one dropped."""
+    narration_noise: Prob = 0.0
+    """Chance a narration is truncated, re-cased or given a different bank prefix."""
+    date_lag_days: int = Field(default=0, ge=0, le=7)
+    """Bank value date lags the settlement date by 0 to this many business days."""
+    receipt_mismatch_rate: Prob = 0.0
+    """Chance the ledger's receipt differs from the order receipt (prefix, zeros, typo)."""
+    partial_refund_rate: Prob = 0.0
+    """Chance a paid order gets a partial refund (booked in the ledger)."""
+    full_refund_rate: Prob = 0.0
+    """Chance a paid order is fully refunded and cancelled in the ledger."""
+    dispute_rate: Prob = 0.0
+    """Chance a payment is disputed: funds held, then won (released) or lost."""
+    adjustment_rate: Prob = 0.0
+    """Adjustments per settlement with no ledger counterpart (Razorpay fee corrections etc.)."""
+    unexplained_delta_rate: Prob = 0.0
+    """Chance a bank credit arrives short by a small amount no record explains."""
+    orphan_rate: Prob = 0.0
+    """Rate of orphans in each source: unpaid ledger entries, unbooked payments, stray credits."""
+    duplicate_rate: Prob = 0.0
+    """Chance each exported row is duplicated in its export."""
+
+
+class SynthConfig(BaseModel):
+    """Everything that defines a dataset, apart from the seed."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    preset: str = "custom"
+    n_orders: int = Field(default=500, ge=1, le=1_000_000)
+    orders_per_day: int = Field(default=12, ge=1)
+    start_date: date = date(2026, 11, 2)
+    settlement_days: int = Field(default=2, ge=0, le=10)
+    """Settlement cycle T+N in business days."""
+    holidays: tuple[date, ...] = (
+        date(2026, 11, 9),
+        date(2026, 11, 24),
+        date(2026, 12, 25),
+    )
+    """Bank holidays (illustrative). Weekends are always non-business days."""
+
+    fee_bps: dict[str, int] = Field(
+        default_factory=lambda: {"upi": 150, "card": 200, "netbanking": 190, "wallet": 210}
+    )
+    """Razorpay fee rate per payment method, in basis points of the amount (before GST)."""
+    gst_percent: int = 18
+    method_mix: dict[str, float] = Field(
+        default_factory=lambda: {"upi": 0.55, "card": 0.25, "netbanking": 0.12, "wallet": 0.08}
+    )
+
+    amount_log_mean: float = 7.2
+    """Mean of log(order amount in rupees); e^7.2 ≈ ₹1,340."""
+    amount_log_sigma: float = 0.9
+    min_amount_rupees: int = 10
+    max_amount_rupees: int = 200_000
+    price_points_rupees: tuple[int, ...] = (199, 299, 499, 799, 999, 1499, 1999, 2499)
+    price_point_rate: Prob = 0.3
+    """Share of orders priced at a catalogue price point. Higher means more equal amounts."""
+    whole_rupee_rate: Prob = 0.85
+    """Share of other orders whose amount is a whole number of rupees."""
+
+    split_payment_rate: Prob = 0.02
+    """Chance an order is paid in 2 or 3 payments that sum to the amount."""
+    partial_payment_rate: Prob = 0.01
+    """Chance an order is only partly paid (a true exception)."""
+    ledger_order_id_rate: Prob = 1.0
+    """Chance the ledger records the Razorpay order id in its metadata."""
+    dispute_win_rate: Prob = 0.6
+    unprocessed_tail: bool = True
+    """Leave settlements due after the last order day unprocessed (no UTR, no bank credit)."""
+
+    opening_balance_paise: int = 50_000_000
+    bank_charge_lines_per_week: int = 1
+
+    noise: NoiseConfig = NoiseConfig()
+
+    @property
+    def n_days(self) -> int:
+        return max(1, -(-self.n_orders // self.orders_per_day))
+
+    def config_hash(self) -> str:
+        """Stable hash of the configuration, for reports and dataset metadata."""
+        canonical = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+PRESETS: dict[str, SynthConfig] = {
+    "easy": SynthConfig(
+        preset="easy",
+        price_point_rate=0.2,
+        split_payment_rate=0.02,
+        partial_payment_rate=0.0,
+        ledger_order_id_rate=1.0,
+        noise=NoiseConfig(
+            date_lag_days=1,
+            partial_refund_rate=0.02,
+            full_refund_rate=0.01,
+            orphan_rate=0.01,
+        ),
+    ),
+    "realistic": SynthConfig(
+        preset="realistic",
+        price_point_rate=0.3,
+        split_payment_rate=0.03,
+        partial_payment_rate=0.01,
+        ledger_order_id_rate=0.7,
+        noise=NoiseConfig(
+            batching_rate=0.1,
+            utr_missing_rate=0.05,
+            utr_garble_rate=0.03,
+            narration_noise=0.3,
+            date_lag_days=2,
+            receipt_mismatch_rate=0.05,
+            partial_refund_rate=0.04,
+            full_refund_rate=0.02,
+            dispute_rate=0.01,
+            adjustment_rate=0.05,
+            unexplained_delta_rate=0.02,
+            orphan_rate=0.02,
+            duplicate_rate=0.01,
+        ),
+    ),
+    "hard": SynthConfig(
+        preset="hard",
+        price_point_rate=0.45,
+        split_payment_rate=0.05,
+        partial_payment_rate=0.02,
+        ledger_order_id_rate=0.4,
+        noise=NoiseConfig(
+            batching_rate=0.3,
+            utr_missing_rate=0.15,
+            utr_garble_rate=0.1,
+            narration_noise=0.6,
+            date_lag_days=3,
+            receipt_mismatch_rate=0.15,
+            partial_refund_rate=0.08,
+            full_refund_rate=0.03,
+            dispute_rate=0.03,
+            adjustment_rate=0.15,
+            unexplained_delta_rate=0.05,
+            orphan_rate=0.05,
+            duplicate_rate=0.03,
+        ),
+    ),
+    "adversarial": SynthConfig(
+        preset="adversarial",
+        price_point_rate=0.7,
+        split_payment_rate=0.08,
+        partial_payment_rate=0.04,
+        ledger_order_id_rate=0.2,
+        noise=NoiseConfig(
+            batching_rate=0.5,
+            utr_missing_rate=0.35,
+            utr_garble_rate=0.2,
+            narration_noise=0.9,
+            date_lag_days=3,
+            receipt_mismatch_rate=0.3,
+            partial_refund_rate=0.12,
+            full_refund_rate=0.04,
+            dispute_rate=0.05,
+            adjustment_rate=0.3,
+            unexplained_delta_rate=0.1,
+            orphan_rate=0.1,
+            duplicate_rate=0.05,
+        ),
+    ),
+}
+
+
+def preset_config(name: str, n_orders: int) -> SynthConfig:
+    try:
+        base = PRESETS[name]
+    except KeyError:
+        raise ValueError(f"unknown preset {name!r}; choose from {sorted(PRESETS)}") from None
+    return base.model_copy(update={"n_orders": n_orders})
+
+
+def clean_config(n_orders: int) -> SynthConfig:
+    """No noise and nothing that produces an exception: every record belongs to a true match."""
+    return SynthConfig(
+        preset="clean",
+        n_orders=n_orders,
+        split_payment_rate=0.02,
+        partial_payment_rate=0.0,
+        unprocessed_tail=False,
+        bank_charge_lines_per_week=0,
+        noise=NoiseConfig(),
+    )

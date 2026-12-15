@@ -18,6 +18,36 @@ from concord.models import RazorpayTxn, TxnType
 
 _REQUIRED_INT = ("debit", "credit", "amount", "fee", "tax", "created_at")
 
+API_FIELD_ORDER = (
+    "entity_id",
+    "type",
+    "debit",
+    "credit",
+    "amount",
+    "currency",
+    "fee",
+    "tax",
+    "on_hold",
+    "settled",
+    "created_at",
+    "settled_at",
+    "settlement_id",
+    "posted_at",
+    "credit_type",
+    "description",
+    "notes",
+    "payment_id",
+    "settlement_utr",
+    "order_id",
+    "order_receipt",
+    "method",
+    "card_network",
+    "card_issuer",
+    "card_type",
+    "dispute_id",
+)
+"""Field order of a recon item in the API's documented sample; writers follow it."""
+
 
 def _opt_str(item: Mapping[str, JsonValue], key: str) -> str | None:
     value = item.get(key)
@@ -84,7 +114,8 @@ def txn_from_item(item: Mapping[str, JsonValue]) -> RazorpayTxn:
 def item_from_txn(txn: RazorpayTxn) -> dict[str, JsonValue]:
     """Map a `RazorpayTxn` back to the API item shape.
 
-    Fields Concord doesn't model (e.g. `notes`, `card_network`) are restored from `raw`.
+    Fields Concord doesn't model (e.g. `notes`, `card_network`) are restored from `raw`. Keys
+    follow the API's field order; unknown extra keys come last, in their original order.
     """
     item: dict[str, JsonValue] = dict(txn.raw)
     item.update(
@@ -111,7 +142,9 @@ def item_from_txn(txn: RazorpayTxn) -> dict[str, JsonValue]:
             "dispute_id": txn.dispute_id,
         }
     )
-    return item
+    ordered = {key: item[key] for key in API_FIELD_ORDER if key in item}
+    ordered.update({key: value for key, value in item.items() if key not in ordered})
+    return ordered
 
 
 def _items(data: JsonValue) -> list[JsonValue]:

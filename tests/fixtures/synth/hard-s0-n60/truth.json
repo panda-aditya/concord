@@ -1,0 +1,1004 @@
+{
+  "meta": {
+    "preset": "hard",
+    "seed": 0,
+    "n_orders": 60,
+    "generator_version": "1",
+    "config_hash": "08c4a142223603ee415b4f6be766de8aeb8862d51e2d09dbbb7be3790cf6bc13"
+  },
+  "matches": [
+    {
+      "id": "A-000001",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000001"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_t9ebKBieKt5qED"
+        }
+      ]
+    },
+    {
+      "id": "A-000002",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000002"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_krR7PfvyjStKWS"
+        }
+      ]
+    },
+    {
+      "id": "A-000003",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000003"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_1GJY9WjjW51y5r"
+        }
+      ]
+    },
+    {
+      "id": "A-000004",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000004"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_TVMmmiAdUWjuWw"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_vsj8x1wUCRR1yD"
+        }
+      ]
+    },
+    {
+      "id": "A-000005",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000005"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_BRnFgPNhgD8gIZ"
+        }
+      ]
+    },
+    {
+      "id": "A-000006",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000006"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_7CJKsiOu5PxFvr"
+        }
+      ]
+    },
+    {
+      "id": "A-000007",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000007"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_UAJ530nQM3oula"
+        }
+      ]
+    },
+    {
+      "id": "A-000008",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000008"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_IQwxCS167eg26j"
+        }
+      ]
+    },
+    {
+      "id": "A-000009",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000009"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_aoUktfGq3Fn4oN"
+        }
+      ]
+    },
+    {
+      "id": "A-000010",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000010"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_VAIkd9xTon7dVE"
+        }
+      ]
+    },
+    {
+      "id": "A-000011",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000011"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_eKtT0ClH0zOIym"
+        }
+      ]
+    },
+    {
+      "id": "A-000012",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000012"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_J49m9oM5l14oqY"
+        }
+      ]
+    },
+    {
+      "id": "A-000013",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000013"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_D0MKQoc2Ca7M1D"
+        }
+      ]
+    },
+    {
+      "id": "A-000014",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000014"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_5WmfjOSAZUneRA"
+        }
+      ]
+    },
+    {
+      "id": "A-000015",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000015"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_LQVNIlkb3vMeMq"
+        }
+      ]
+    },
+    {
+      "id": "A-000016",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000016"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_w6rR095iFbvrEl"
+        }
+      ]
+    },
+    {
+      "id": "A-000017",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000017"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_xPIO0EFe0AGp1q"
+        }
+      ]
+    },
+    {
+      "id": "A-000018",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000018"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_sMNjZZCZckM0mS"
+        }
+      ]
+    },
+    {
+      "id": "A-000019",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000019"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_I7ydvdddIL8KN3"
+        }
+      ]
+    },
+    {
+      "id": "A-000020",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000020"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_ZfENBiAFY6xovE"
+        }
+      ]
+    },
+    {
+      "id": "A-000021",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000021"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_Wjq7eKrGcWhVa5"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_gCanz2iksWkEo7"
+        }
+      ]
+    },
+    {
+      "id": "A-000022",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000022"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_Wl7ZzBsmYaGxTq"
+        }
+      ]
+    },
+    {
+      "id": "A-000023",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000023"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_8vvrMeChonreJX"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_RqXwL3oAvt7r2F"
+        }
+      ]
+    },
+    {
+      "id": "A-000024",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000024"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_23pFojOTDm91z1"
+        }
+      ]
+    },
+    {
+      "id": "A-000025",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000025"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_zW132sAqEC93sS"
+        }
+      ]
+    },
+    {
+      "id": "A-000026",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000026"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_HY4Yr5khePmxuM"
+        }
+      ]
+    },
+    {
+      "id": "A-000027",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000027"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_j2jFTlJlDqOEpg"
+        }
+      ]
+    },
+    {
+      "id": "A-000028",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000028"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_eICt15EpJJtIpB"
+        }
+      ]
+    },
+    {
+      "id": "A-000029",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000029"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_CNKIuVWirW29ve"
+        }
+      ]
+    },
+    {
+      "id": "A-000030",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000030"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_DSveXlZtTgzAvz"
+        }
+      ]
+    },
+    {
+      "id": "A-000031",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000031"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_jug5ftejBBrT9d"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_wO3L0FfVhBslz0"
+        }
+      ]
+    },
+    {
+      "id": "A-000032",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000032"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_qMnYtugMYV5HkI"
+        }
+      ]
+    },
+    {
+      "id": "A-000033",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000033"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_LI4LqpKp7Mw3Bk"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_igq9vhvYJPcDed"
+        }
+      ]
+    },
+    {
+      "id": "A-000034",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000038"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_T9cmypNjxGBNBl"
+        }
+      ]
+    },
+    {
+      "id": "A-000035",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000040"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_38XW2pc3M8cg0z"
+        }
+      ]
+    },
+    {
+      "id": "A-000036",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000041"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_pUh8zXvTQr1SWD"
+        }
+      ]
+    },
+    {
+      "id": "A-000037",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000042"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_IZwak5PflJ2Mdw"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_hVAeGNAk683XSA"
+        }
+      ]
+    },
+    {
+      "id": "A-000038",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000043"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_Wj0Ox8w0yuFRxb"
+        }
+      ]
+    },
+    {
+      "id": "A-000039",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000044"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_M05jYZsMEs5ywV"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_YKDb4Ydu6Xh2v3"
+        }
+      ]
+    },
+    {
+      "id": "A-000040",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000045"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_anzVNAF7APL941"
+        }
+      ]
+    },
+    {
+      "id": "A-000041",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000046"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_DCgC4nnmtfTpyx"
+        }
+      ]
+    },
+    {
+      "id": "A-000042",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000047"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_B6GO2uHJEdPqsa"
+        }
+      ]
+    },
+    {
+      "id": "A-000043",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000048"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_WfM1mXT9hXB1pg"
+        }
+      ]
+    },
+    {
+      "id": "A-000044",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000049"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_YC3Fuw0OjhU0Ti"
+        }
+      ]
+    },
+    {
+      "id": "A-000045",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000050"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_C6uDKzcC9MzBoR"
+        }
+      ]
+    },
+    {
+      "id": "A-000046",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000051"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_OqyxJCfTowOD4B"
+        }
+      ]
+    },
+    {
+      "id": "A-000047",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000052"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_IqbV2ZQk4TkB5P"
+        }
+      ]
+    },
+    {
+      "id": "A-000048",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000053"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_8n6Cb3QjRtFUA7"
+        }
+      ]
+    },
+    {
+      "id": "A-000049",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000054"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_IJ6sYwo9VZQ8QE"
+        }
+      ]
+    },
+    {
+      "id": "A-000050",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000055"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_nSdN29aVDiaZ9n"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_Iamz3frLqV6m0I"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_Uut0rDbwlCkc3Z"
+        }
+      ]
+    },
+    {
+      "id": "A-000051",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000056"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_M3rkfTWfyn9poG"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "rfnd_yPmnBUmXHMyap5"
+        }
+      ]
+    },
+    {
+      "id": "A-000052",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000057"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_7X7W1rmFyi7rku"
+        }
+      ]
+    },
+    {
+      "id": "A-000053",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000058"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_9dmFNrIJfs0V4g"
+        }
+      ]
+    },
+    {
+      "id": "A-000054",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000059"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_p9YddxrhjpyPlY"
+        }
+      ]
+    },
+    {
+      "id": "A-000055",
+      "loop": "A",
+      "members": [
+        {
+          "kind": "ledger",
+          "id": "L-000060"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_VBiHEz5PCZsA3N"
+        }
+      ]
+    },
+    {
+      "id": "B-000001",
+      "loop": "B",
+      "members": [
+        {
+          "kind": "settlement",
+          "id": "setl_oshOCLF2ocNuIh"
+        },
+        {
+          "kind": "settlement",
+          "id": "setl_GFHFCWIPGmvxV5"
+        },
+        {
+          "kind": "bank_credit",
+          "id": "bnk_000001"
+        }
+      ]
+    },
+    {
+      "id": "B-000002",
+      "loop": "B",
+      "members": [
+        {
+          "kind": "settlement",
+          "id": "setl_PYzZCaGYNToqnz"
+        },
+        {
+          "kind": "bank_credit",
+          "id": "bnk_000003"
+        }
+      ]
+    },
+    {
+      "id": "B-000003",
+      "loop": "B",
+      "members": [
+        {
+          "kind": "settlement",
+          "id": "setl_GuEvSgNZSsbWe1"
+        },
+        {
+          "kind": "bank_credit",
+          "id": "bnk_000004"
+        }
+      ]
+    }
+  ],
+  "exceptions": [
+    {
+      "id": "X-000001",
+      "loop": "A",
+      "category": "orphan_ledger",
+      "records": [
+        {
+          "kind": "ledger",
+          "id": "L-000034"
+        }
+      ],
+      "amount_at_risk": 67200,
+      "note": "never paid"
+    },
+    {
+      "id": "X-000002",
+      "loop": "A",
+      "category": "partial_payment",
+      "records": [
+        {
+          "kind": "ledger",
+          "id": "L-000035"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_31D0HFdKrpmxOL"
+        }
+      ],
+      "amount_at_risk": 20930,
+      "note": "paid 8970 of 29900 paise"
+    },
+    {
+      "id": "X-000003",
+      "loop": "A",
+      "category": "orphan_ledger",
+      "records": [
+        {
+          "kind": "ledger",
+          "id": "L-000036"
+        }
+      ],
+      "amount_at_risk": 75877,
+      "note": "never paid"
+    },
+    {
+      "id": "X-000004",
+      "loop": "A",
+      "category": "partial_payment",
+      "records": [
+        {
+          "kind": "ledger",
+          "id": "L-000037"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_C2BLlgoRZWhH0s"
+        }
+      ],
+      "amount_at_risk": 29980,
+      "note": "paid 119920 of 149900 paise"
+    },
+    {
+      "id": "X-000005",
+      "loop": "A",
+      "category": "partial_payment",
+      "records": [
+        {
+          "kind": "ledger",
+          "id": "L-000039"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_oTj2tMBCCElvK1"
+        }
+      ],
+      "amount_at_risk": 124380,
+      "note": "paid 82920 of 207300 paise"
+    },
+    {
+      "id": "X-000006",
+      "loop": "B",
+      "category": "unsettled",
+      "records": [
+        {
+          "kind": "settlement",
+          "id": "setl_dn3WQg9ERsbSOL"
+        }
+      ],
+      "amount_at_risk": 2044071,
+      "note": "settlement not processed yet; no UTR and no bank credit"
+    },
+    {
+      "id": "X-000007",
+      "loop": "B",
+      "category": "unsettled",
+      "records": [
+        {
+          "kind": "settlement",
+          "id": "setl_jlHp4XO4hp3qSH"
+        }
+      ],
+      "amount_at_risk": 0,
+      "note": "settlement not processed yet; no UTR and no bank credit"
+    }
+  ],
+  "duplicates": [
+    {
+      "record": {
+        "kind": "ledger",
+        "id": "L-000054"
+      },
+      "duplicate_of": {
+        "kind": "ledger",
+        "id": "L-000054"
+      }
+    },
+    {
+      "record": {
+        "kind": "razorpay_txn",
+        "id": "pay_38XW2pc3M8cg0z"
+      },
+      "duplicate_of": {
+        "kind": "razorpay_txn",
+        "id": "pay_38XW2pc3M8cg0z"
+      }
+    },
+    {
+      "record": {
+        "kind": "razorpay_txn",
+        "id": "pay_Iamz3frLqV6m0I"
+      },
+      "duplicate_of": {
+        "kind": "razorpay_txn",
+        "id": "pay_Iamz3frLqV6m0I"
+      }
+    }
+  ]
+}
