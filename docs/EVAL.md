@@ -94,6 +94,24 @@ Every metric is reported per loop, per difficulty preset and per seed, with mean
 
 From Phase 4, CI runs a small eval (`realistic`, a few fixed seeds, small N) and compares with the committed baseline. The build fails if precision or match rate falls by more than 1 percentage point.
 
+## Phase 3 results
+
+Deterministic stages only (no agent). Each preset is 10 seeds (0–9) of 2,000 orders. Precision and recall are over ground-truth groups; match rate and the ceiling are over records (`concord.eval.score`, ADR-019). The ceiling is the share of records that belong to a true match; everything else is a true exception. Timed on a laptop with an AMD Ryzen 9 8945HS (16 threads) and 16 GB RAM, Windows 11, Python 3.12; time per run is the matcher alone, single-threaded.
+
+| Preset | Precision | Recall | Match rate (mean / min) | Ceiling | Wrong accepts | S1 only | S1+S2 | Time per run |
+|---|---|---|---|---|---|---|---|---|
+| easy | 100.00% | 100.00% | 98.93% / 98.76% | 98.93% | 0 | 92.03% | 98.93% | 0.37 s |
+| realistic | 100.00% | 99.83% | 96.31% / 95.79% | 96.47% | 0 | 81.30% | 95.51% | 0.43 s |
+| hard | 100.00% | 98.69% | 90.79% / 89.97% | 91.93% | 0 | 62.04% | 89.13% | 0.97 s |
+| adversarial | 99.99% | 94.36% | 80.27% / 79.33% | 84.90% | 1 | 39.86% | 78.01% | 2.25 s |
+
+The match rate column runs all three stages. The S1-only and S1+S2 columns are the match rate with the later stages switched off, so S3's contribution is the difference between S1+S2 and the full match rate.
+
+- **Phase 3 target met:** on `easy`, precision is 1.0 and match rate is at least 98% on every seed. `tests/integration/test_match_pipeline.py` checks seeds 0–2.
+- **The one wrong accept** is the known Loop A residual risk (ADR-016): `adversarial` seed 3, an unpaid entry and an unbooked payment whose receipts are one digit apart.
+- **The gate rejected nothing** in any run. The deterministic stages only propose what already balances; the gate is there for the agent in Phase 5, and a property test asserts zero rejects.
+- These numbers are from tuning seeds. Held-out seeds (100–119) are reserved for the Phase 4 report.
+
 ## Targets (from the plan)
 
 | Phase | Target |

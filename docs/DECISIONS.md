@@ -222,7 +222,7 @@ Ambiguity is not a truth property: a batched credit where two subsets of settlem
 
 **Alternatives.** Amount-only matching across orders (too many equal prices; on `adversarial` it produced false matches between unpaid ledger entries and unbooked payments). Highest key tier wins without checking the other side (a typo into another order's receipt then steals that order). Blocking any exact match with a balancing near neighbour (removed six points of recall on `adversarial` to prevent one error in 200 runs).
 
-**Consequences.** On generated data, Loop A's only remaining failure mode is an unpaid entry and an unbooked payment whose receipts are one edit apart, with an amount distinctive within three days. That's indistinguishable from a typo with the data available. The 40-dataset benchmark had one such case in ten `adversarial` seeds before the rival check above and none after; the eval reports it if it recurs. Linking dispute rows by the payment id in their description must be checked against real recon data in Phase 7.
+**Consequences.** On generated data, Loop A's only remaining failure mode is an unpaid entry and an unbooked payment whose receipts are one edit apart, with an amount distinctive within three days. That's indistinguishable from a typo with the data available. The Phase 3 benchmark (10 seeds × 2,000 orders per preset) has exactly one such case, on `adversarial` seed 3: an unpaid entry with receipt `001392` and an unbooked payment for `INV-001393` at ₹1,999, 22 hours apart. Blocking it would need evidence the data doesn't have, so it stays as known residual risk and the eval lists it under failures. Linking dispute rows by the payment id in their description must be checked against real recon data in Phase 7.
 
 ---
 
