@@ -177,3 +177,68 @@ def test_tiny_payouts_never_go_negative() -> None:
         dataset = generate(config, seed)
         assert all(line.credit >= 0 for line in dataset.bank_lines)
         assert check_dataset(dataset) == []
+
+
+@pytest.mark.parametrize(
+    "knob", [("orphan_rate", 0.2), ("date_lag_days", 0), ("batching_rate", 0.0)]
+)
+def test_bank_duplicates_do_not_depend_on_unrelated_knobs(knob: tuple[str, float]) -> None:
+    base = preset_config("hard", 1500)
+    name, value = knob
+    changed = base.model_copy(update={"noise": base.noise.model_copy(update={name: value})})
+
+    def duplicated_settlement_credits(config: object) -> set[tuple[str, ...]]:
+        dataset = generate(config, seed=0)  # type: ignore[arg-type]
+        dup_ids = {d.duplicate_of.id for d in dataset.truth.duplicates}
+        groups = {
+            m.members[-1].id: tuple(r.id for r in m.members[:-1])
+            for m in dataset.truth.matches
+            if m.loop is Loop.B
+        }
+        return {groups[i] for i in dup_ids if i in groups}
+
+    base_dups = duplicated_settlement_credits(base)
+    assert base_dups
+    if name != "batching_rate":  # batching legitimately regroups settlements
+        assert duplicated_settlement_credits(changed) == base_dups
+
+
+def test_follow_up_events_never_pile_onto_the_snapshot_day() -> None:
+    dataset = generate(preset_config("adversarial", 3000), seed=0)
+    as_of = dataset.truth.meta.as_of
+    assert as_of is not None
+    on_as_of = [
+        t
+        for t in dataset.recon_rows
+        if t.type.value in ("refund", "adjustment") and t.created_at.date() >= as_of
+    ]
+    per_day = sum(1 for t in dataset.recon_rows if t.type.value in ("refund", "adjustment"))
+    assert len(on_as_of) <= max(3, 3 * per_day // dataset.config.n_days)
+
+
+def test_config_json_is_canonical() -> None:
+    base = preset_config("easy", 50)
+    reordered = base.model_copy(
+        update={
+            "method_mix": dict(reversed(list(base.method_mix.items()))),
+            "fee_bps": dict(reversed(list(base.fee_bps.items()))),
+        }
+    )
+    assert dataset_texts(generate(base, 0)) == dataset_texts(generate(reordered, 0))
+
+
+@pytest.mark.parametrize(
+    ("update", "message"),
+    [
+        ({"method_mix": {}}, "method_mix is empty"),
+        ({"method_mix": {"crypto": 1.0}}, "without a fee rate"),
+        ({"amount_buckets_rupees": ((1, 500, 100),)}, "bad amount bucket"),
+        ({"amount_buckets_rupees": ((1, 0, 100),)}, "bad amount bucket"),
+        ({"price_points_rupees": (0,)}, "price points"),
+    ],
+)
+def test_config_validation(update: dict[str, object], message: str) -> None:
+    from concord.synth import SynthConfig
+
+    with pytest.raises(ValueError, match=message):
+        SynthConfig.model_validate({**SynthConfig().model_dump(), **update})

@@ -17,7 +17,10 @@ def dataset_texts(dataset: SynthDataset) -> dict[str, str]:
         "recon.json": format_recon_json(dataset.recon_rows),
         "bank.csv": format_bank_csv(dataset.bank_lines),
         "truth.json": dataset.truth.model_dump_json(indent=2) + "\n",
-        "config.json": json.dumps({"seed": dataset.seed, "config": config}, indent=2) + "\n",
+        "config.json": json.dumps(
+            {"seed": dataset.seed, "config": config}, indent=2, sort_keys=True
+        )
+        + "\n",
     }
 
 

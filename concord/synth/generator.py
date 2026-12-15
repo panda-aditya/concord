@@ -6,11 +6,12 @@ sub-streams (`random.Random` seeded with a string), so turning one noise knob up
 reshuffle unrelated draws.
 
 Process (see docs/PLAN.md §6):
-1. Orders over `n_days` calendar days, with log-normal or price-point amounts.
+1. Orders over `n_days` calendar days, with histogram or price-point amounts.
 2. Payments: full, split, partial, or none (orphan); some payments have no ledger entry.
 3. Refunds (full or partial), disputes (hold, then release or not) and stray adjustments.
 4. Recon rows grouped into settlements on a T+N business-day cycle; non-positive nets carry
-   forward. Settlements due after the last order day are left unprocessed (no UTR).
+   forward. Exports are taken on a snapshot day: later events don't exist yet, later
+   settlements are unprocessed (no UTR), and credits still in transit aren't on the statement.
 5. Bank statement: one credit per settlement or batch, with narration templates, UTR noise,
    value-date lag, short credits, stray credits, bank charges and duplicated lines.
 """
@@ -44,7 +45,7 @@ from concord.synth.calendar import BusinessCalendar
 from concord.synth.config import SynthConfig
 from concord.synth.truth import Truth, TruthDuplicate, TruthException, TruthMatch, TruthMeta
 
-GENERATOR_VERSION = "2"
+GENERATOR_VERSION = "3"
 
 _BASE62 = string.digits + string.ascii_letters
 _UTR_TAIL = string.ascii_lowercase + string.digits
@@ -113,6 +114,8 @@ class _BankItem:
     settlement_ids: tuple[str, ...] = ()
     deduction: int = 0
     stray: bool = False
+    key: str = ""
+    """Content-based scope for this line's own draws (e.g. duplication)."""
     duplicate_of: int | None = None
     """Index into the item list of the line this one duplicates."""
 
@@ -217,13 +220,14 @@ class _Generator:
     def ist_date(moment: datetime) -> date:
         return moment.astimezone(IST).date()
 
-    def follow_up(self, after: datetime, days: int, stream: str) -> datetime:
-        """A follow-up event `days` after `after`, but never after the snapshot day."""
+    def follow_up(self, after: datetime, days: int, stream: str) -> datetime | None:
+        """A follow-up event `days` after `after`, or None if it falls after the snapshot day
+        (it hasn't happened yet when the exports are taken)."""
         day = self.ist_date(after) + timedelta(days=days)
-        if self.as_of is not None and day > self.as_of:
-            day = self.as_of
-        moment = self.at(day, 9, 21, stream)
-        return max(moment, after + timedelta(minutes=1))
+        moment = max(self.at(day, 9, 21, stream), after + timedelta(minutes=1))
+        if self.as_of is not None and self.ist_date(moment) > self.as_of:
+            return None
+        return moment
 
     # -- Loop A: orders, payments, refunds, disputes ----------------------------------------------
 
@@ -254,9 +258,11 @@ class _Generator:
             card=card,
         )
 
-    def refund(self, pay: _Draft, amount: int) -> _Draft:
+    def refund(self, pay: _Draft, amount: int) -> _Draft | None:
         days = self.rng("refunds").randint(1, 10)
         created = self.follow_up(pay.created_at, days, "refunds")
+        if created is None:
+            return None
         return _Draft(
             entity_id=self.new_id("rfnd_"),
             type=TxnType.REFUND,
@@ -275,10 +281,12 @@ class _Generator:
 
     def dispute_adjustment(
         self, pay: _Draft, dispute_id: str, after: datetime, hold: bool
-    ) -> _Draft:
+    ) -> _Draft | None:
         r = self.rng("disputes")
         days = r.randint(3, 15) if hold else r.randint(5, 20)
         created = self.follow_up(after, days, "disputes")
+        if created is None:
+            return None
         verb = "Dispute hold" if hold else "Dispute won, funds released"
         return _Draft(
             entity_id=self.new_id("adj_"),
@@ -407,19 +415,24 @@ class _Generator:
                 )
                 continue
 
-            if full_refund:
-                refunds = [self.refund(p, p.amount) for p in pays]
+            maybe_refunds = [self.refund(p, p.amount) for p in pays] if full_refund else []
+            refunds = [x for x in maybe_refunds if x is not None]
+            if full_refund and len(refunds) == len(pays):
                 self.drafts.extend(refunds)
                 members += [self.txn_ref(x) for x in refunds]
                 book(0, LedgerStatus.CANCELLED, {"refunded": format_rupees(amount)})
                 self.matches_a.append((ledger_ref, *members))
                 continue
 
-            if partial_refund and pays[0].amount >= 200:
-                first = pays[0]
-                share = self.rng("refunds").randint(1, 9)
-                refund_amount = max(100, (first.amount * share // 10) // 100 * 100)
-                refund = self.refund(first, refund_amount)
+            first = pays[0]
+            share = self.rng("refunds").randint(1, 9)
+            refund_amount = max(100, (first.amount * share // 10) // 100 * 100)
+            refund = (
+                self.refund(first, refund_amount)
+                if partial_refund and first.amount >= 200
+                else None
+            )
+            if refund is not None:
                 self.drafts.append(refund)
                 members.append(self.txn_ref(refund))
                 book(
@@ -435,21 +448,27 @@ class _Generator:
                 pay = pays[0]
                 dispute_id = self.new_id("disp_")
                 hold = self.dispute_adjustment(pay, dispute_id, pay.created_at, hold=True)
-                self.drafts.append(hold)
-                members.append(self.txn_ref(hold))
-                if dispute_won:
-                    release = self.dispute_adjustment(pay, dispute_id, hold.created_at, hold=False)
-                    self.drafts.append(release)
-                    members.append(self.txn_ref(release))
-                else:
-                    self.exception(
-                        Loop.A,
-                        ExceptionCategory.DISPUTE_HOLD,
-                        (ledger_ref, *members),
-                        pay.amount,
-                        f"dispute {dispute_id} lost; funds debited",
+                if hold is not None:
+                    self.drafts.append(hold)
+                    members.append(self.txn_ref(hold))
+                    release = (
+                        self.dispute_adjustment(pay, dispute_id, hold.created_at, hold=False)
+                        if dispute_won
+                        else None
                     )
-                    continue
+                    if release is not None:
+                        self.drafts.append(release)
+                        members.append(self.txn_ref(release))
+                    else:
+                        outcome = "lost" if not dispute_won else "still open at the snapshot day"
+                        self.exception(
+                            Loop.A,
+                            ExceptionCategory.DISPUTE_HOLD,
+                            (ledger_ref, *members),
+                            pay.amount,
+                            f"dispute {dispute_id} {outcome}; funds held or debited",
+                        )
+                        continue
             self.matches_a.append((ledger_ref, *members))
 
     def book_ledger(
@@ -557,6 +576,8 @@ class _Generator:
         if not processed:
             if settlement.amount > 0:
                 note = "settlement not processed by the snapshot date; no UTR, no bank credit"
+            elif settlement.amount == 0:
+                note = "rows net to zero; nothing to pay out or recover"
             else:
                 note = (
                     f"rows net to {settlement.amount} paise; Razorpay recovers this from a "
@@ -691,7 +712,12 @@ class _Generator:
                 balance=0,
             )
             items.append(
-                _BankItem(line=line, settlement_ids=tuple(s.id for s in batch), deduction=deduction)
+                _BankItem(
+                    line=line,
+                    settlement_ids=tuple(s.id for s in batch),
+                    deduction=deduction,
+                    key=f"credit:{batch[0].id}",
+                )
             )
 
         if not items:
@@ -700,13 +726,13 @@ class _Generator:
         last_day = max(it.line.value_date for it in items)
         if self.as_of is not None:
             last_day = max(last_day, self.as_of)
-        span = (last_day - first_day).days + 1
-        for k in range(len(items)):
-            self.enter(f"stray:{k}")
+        for settlement in processed:
+            self.enter(f"stray:{settlement.id}")
             r = self.rng("stray")
             if r.random() >= noise.orphan_rate:
                 continue
-            day = self.cal.roll_forward(first_day + timedelta(days=r.randrange(span)))
+            offset = r.randint(0, 5)
+            day = self.cal.add_business_days(self.ist_date(settlement.created_at), offset)
             if self.as_of is not None and day > self.as_of:
                 continue
             ref = "".join(r.choice(string.digits) for _ in range(12))
@@ -716,7 +742,7 @@ class _Generator:
                 txn_date=day, value_date=day, narration=text, ref_no="", credit=amount, debit=0,
                 balance=0,
             )  # fmt: skip
-            items.append(_BankItem(line=line, stray=True))
+            items.append(_BankItem(line=line, stray=True, key=f"stray:{settlement.id}"))
 
         if self.cfg.bank_charge_lines_per_week:
             day = first_day
@@ -725,7 +751,7 @@ class _Generator:
                     self.enter(f"charges:{day.isoformat()}")
                     r = self.rng("charges")
                     value_date = self.cal.roll_forward(day)
-                    for _ in range(self.cfg.bank_charge_lines_per_week):
+                    for j in range(self.cfg.bank_charge_lines_per_week):
                         if self.as_of is not None and value_date > self.as_of:
                             break
                         line = BankLine(
@@ -737,7 +763,7 @@ class _Generator:
                             debit=r.randint(500, 5_000),
                             balance=0,
                         )
-                        items.append(_BankItem(line=line))
+                        items.append(_BankItem(line=line, key=f"charge:{day.isoformat()}:{j}"))
                 day += timedelta(days=1)
 
         items.sort(key=lambda it: (it.line.value_date, it.line.debit > 0, it.line.narration))
@@ -747,9 +773,9 @@ class _Generator:
             it.line = replace(it.line, balance=balance)
 
         with_dups: list[_BankItem] = []
-        for k, it in enumerate(items):
+        for it in items:
             with_dups.append(it)
-            self.enter(f"bank-duplicate:{k}")
+            self.enter(f"bank-duplicate:{it.key}")
             if self.chance("duplicates_bank", noise.duplicate_rate):
                 with_dups.append(_BankItem(line=it.line, duplicate_of=len(with_dups) - 1))
         return with_dups

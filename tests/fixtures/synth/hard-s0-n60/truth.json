@@ -3,7 +3,7 @@
     "preset": "hard",
     "seed": 0,
     "n_orders": 60,
-    "generator_version": "2",
+    "generator_version": "3",
     "config_hash": "6a19b961413d7c3925c180d216749937eb51c631d654665f655ac050b4ef5d30",
     "as_of": "2026-11-11"
   },
@@ -33,10 +33,6 @@
         {
           "kind": "razorpay_txn",
           "id": "pay_xyUKFFkkfUyQAv"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "rfnd_th7iF8drA2zOqU"
         }
       ]
     },
@@ -290,28 +286,6 @@
       "members": [
         {
           "kind": "ledger",
-          "id": "L-000021"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "pay_l8BrDZ5b2SiYYO"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "adj_TFkOYinRYAyqbK"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "adj_jfsSH2J48S822e"
-        }
-      ]
-    },
-    {
-      "id": "A-000020",
-      "loop": "A",
-      "members": [
-        {
-          "kind": "ledger",
           "id": "L-000022"
         },
         {
@@ -321,7 +295,7 @@
       ]
     },
     {
-      "id": "A-000021",
+      "id": "A-000020",
       "loop": "A",
       "members": [
         {
@@ -335,7 +309,7 @@
       ]
     },
     {
-      "id": "A-000022",
+      "id": "A-000021",
       "loop": "A",
       "members": [
         {
@@ -349,7 +323,7 @@
       ]
     },
     {
-      "id": "A-000023",
+      "id": "A-000022",
       "loop": "A",
       "members": [
         {
@@ -367,7 +341,7 @@
       ]
     },
     {
-      "id": "A-000024",
+      "id": "A-000023",
       "loop": "A",
       "members": [
         {
@@ -381,7 +355,7 @@
       ]
     },
     {
-      "id": "A-000025",
+      "id": "A-000024",
       "loop": "A",
       "members": [
         {
@@ -395,7 +369,7 @@
       ]
     },
     {
-      "id": "A-000026",
+      "id": "A-000025",
       "loop": "A",
       "members": [
         {
@@ -409,7 +383,7 @@
       ]
     },
     {
-      "id": "A-000027",
+      "id": "A-000026",
       "loop": "A",
       "members": [
         {
@@ -427,7 +401,7 @@
       ]
     },
     {
-      "id": "A-000028",
+      "id": "A-000027",
       "loop": "A",
       "members": [
         {
@@ -441,7 +415,7 @@
       ]
     },
     {
-      "id": "A-000029",
+      "id": "A-000028",
       "loop": "A",
       "members": [
         {
@@ -455,7 +429,7 @@
       ]
     },
     {
-      "id": "A-000030",
+      "id": "A-000029",
       "loop": "A",
       "members": [
         {
@@ -469,7 +443,7 @@
       ]
     },
     {
-      "id": "A-000031",
+      "id": "A-000030",
       "loop": "A",
       "members": [
         {
@@ -483,7 +457,7 @@
       ]
     },
     {
-      "id": "A-000032",
+      "id": "A-000031",
       "loop": "A",
       "members": [
         {
@@ -497,7 +471,7 @@
       ]
     },
     {
-      "id": "A-000033",
+      "id": "A-000032",
       "loop": "A",
       "members": [
         {
@@ -511,7 +485,7 @@
       ]
     },
     {
-      "id": "A-000034",
+      "id": "A-000033",
       "loop": "A",
       "members": [
         {
@@ -525,7 +499,7 @@
       ]
     },
     {
-      "id": "A-000035",
+      "id": "A-000034",
       "loop": "A",
       "members": [
         {
@@ -539,7 +513,7 @@
       ]
     },
     {
-      "id": "A-000036",
+      "id": "A-000035",
       "loop": "A",
       "members": [
         {
@@ -553,7 +527,7 @@
       ]
     },
     {
-      "id": "A-000037",
+      "id": "A-000036",
       "loop": "A",
       "members": [
         {
@@ -567,7 +541,7 @@
       ]
     },
     {
-      "id": "A-000038",
+      "id": "A-000037",
       "loop": "A",
       "members": [
         {
@@ -581,7 +555,7 @@
       ]
     },
     {
-      "id": "A-000039",
+      "id": "A-000038",
       "loop": "A",
       "members": [
         {
@@ -595,7 +569,7 @@
       ]
     },
     {
-      "id": "A-000040",
+      "id": "A-000039",
       "loop": "A",
       "members": [
         {
@@ -609,7 +583,7 @@
       ]
     },
     {
-      "id": "A-000041",
+      "id": "A-000040",
       "loop": "A",
       "members": [
         {
@@ -623,7 +597,7 @@
       ]
     },
     {
-      "id": "A-000042",
+      "id": "A-000041",
       "loop": "A",
       "members": [
         {
@@ -637,7 +611,7 @@
       ]
     },
     {
-      "id": "A-000043",
+      "id": "A-000042",
       "loop": "A",
       "members": [
         {
@@ -651,7 +625,7 @@
       ]
     },
     {
-      "id": "A-000044",
+      "id": "A-000043",
       "loop": "A",
       "members": [
         {
@@ -665,7 +639,7 @@
       ]
     },
     {
-      "id": "A-000045",
+      "id": "A-000044",
       "loop": "A",
       "members": [
         {
@@ -687,7 +661,7 @@
       ]
     },
     {
-      "id": "A-000046",
+      "id": "A-000045",
       "loop": "A",
       "members": [
         {
@@ -701,7 +675,7 @@
       ]
     },
     {
-      "id": "A-000047",
+      "id": "A-000046",
       "loop": "A",
       "members": [
         {
@@ -715,7 +689,7 @@
       ]
     },
     {
-      "id": "A-000048",
+      "id": "A-000047",
       "loop": "A",
       "members": [
         {
@@ -729,7 +703,7 @@
       ]
     },
     {
-      "id": "A-000049",
+      "id": "A-000048",
       "loop": "A",
       "members": [
         {
@@ -743,7 +717,7 @@
       ]
     },
     {
-      "id": "A-000050",
+      "id": "A-000049",
       "loop": "A",
       "members": [
         {
@@ -757,7 +731,7 @@
       ]
     },
     {
-      "id": "A-000051",
+      "id": "A-000050",
       "loop": "A",
       "members": [
         {
@@ -771,7 +745,7 @@
       ]
     },
     {
-      "id": "A-000052",
+      "id": "A-000051",
       "loop": "A",
       "members": [
         {
@@ -793,7 +767,7 @@
       ]
     },
     {
-      "id": "A-000053",
+      "id": "A-000052",
       "loop": "A",
       "members": [
         {
@@ -803,10 +777,6 @@
         {
           "kind": "razorpay_txn",
           "id": "pay_OBY7CKOjBckNHI"
-        },
-        {
-          "kind": "razorpay_txn",
-          "id": "rfnd_FbJU5sq8vK8jXl"
         }
       ]
     },
@@ -873,6 +843,27 @@
     {
       "id": "X-000003",
       "loop": "A",
+      "category": "dispute_hold",
+      "records": [
+        {
+          "kind": "ledger",
+          "id": "L-000021"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "pay_l8BrDZ5b2SiYYO"
+        },
+        {
+          "kind": "razorpay_txn",
+          "id": "adj_TFkOYinRYAyqbK"
+        }
+      ],
+      "amount_at_risk": 79900,
+      "note": "dispute disp_WLyUzfVMsJk8P3 still open at the snapshot day; funds held or debited"
+    },
+    {
+      "id": "X-000004",
+      "loop": "A",
       "category": "orphan_payment",
       "records": [
         {
@@ -884,7 +875,7 @@
       "note": "payment with no ledger entry"
     },
     {
-      "id": "X-000004",
+      "id": "X-000005",
       "loop": "A",
       "category": "orphan_payment",
       "records": [
@@ -897,7 +888,7 @@
       "note": "payment with no ledger entry"
     },
     {
-      "id": "X-000005",
+      "id": "X-000006",
       "loop": "A",
       "category": "orphan_payment",
       "records": [
@@ -910,7 +901,7 @@
       "note": "payment with no ledger entry"
     },
     {
-      "id": "X-000006",
+      "id": "X-000007",
       "loop": "A",
       "category": "orphan_payment",
       "records": [
@@ -923,7 +914,7 @@
       "note": "payment with no ledger entry"
     },
     {
-      "id": "X-000007",
+      "id": "X-000008",
       "loop": "A",
       "category": "orphan_ledger",
       "records": [
@@ -936,7 +927,7 @@
       "note": "never paid"
     },
     {
-      "id": "X-000008",
+      "id": "X-000009",
       "loop": "A",
       "category": "adjustment",
       "records": [
@@ -949,20 +940,20 @@
       "note": "Razorpay adjustment with no ledger counterpart"
     },
     {
-      "id": "X-000009",
+      "id": "X-000010",
       "loop": "B",
       "category": "unsettled",
       "records": [
         {
           "kind": "settlement",
-          "id": "setl_6ZzRtnLGlgwVbi"
+          "id": "setl_gJJECuYQJqsmt9"
         }
       ],
-      "amount_at_risk": 312600,
-      "note": "rows net to -312600 paise; Razorpay recovers this from a future payout, so no bank credit is due"
+      "amount_at_risk": 79900,
+      "note": "rows net to -79900 paise; Razorpay recovers this from a future payout, so no bank credit is due"
     },
     {
-      "id": "X-000010",
+      "id": "X-000011",
       "loop": "B",
       "category": "unsettled",
       "records": [
@@ -975,7 +966,7 @@
       "note": "processed; bank credit not on the statement by 2026-11-11"
     },
     {
-      "id": "X-000011",
+      "id": "X-000012",
       "loop": "B",
       "category": "unsettled",
       "records": [
@@ -988,7 +979,7 @@
       "note": "processed; bank credit not on the statement by 2026-11-11"
     },
     {
-      "id": "X-000012",
+      "id": "X-000013",
       "loop": "B",
       "category": "unsettled",
       "records": [
@@ -1029,26 +1020,26 @@
     {
       "record": {
         "kind": "razorpay_txn",
-        "id": "adj_TFkOYinRYAyqbK"
+        "id": "pay_ByzxXPXJKD5tAv"
       },
-      "index": 27,
+      "index": 54,
       "duplicate_of": {
         "kind": "razorpay_txn",
-        "id": "adj_TFkOYinRYAyqbK"
+        "id": "pay_ByzxXPXJKD5tAv"
       },
-      "duplicate_of_index": 26
+      "duplicate_of_index": 53
     },
     {
       "record": {
         "kind": "razorpay_txn",
-        "id": "pay_ByzxXPXJKD5tAv"
+        "id": "adj_TFkOYinRYAyqbK"
       },
-      "index": 59,
+      "index": 57,
       "duplicate_of": {
         "kind": "razorpay_txn",
-        "id": "pay_ByzxXPXJKD5tAv"
+        "id": "adj_TFkOYinRYAyqbK"
       },
-      "duplicate_of_index": 58
+      "duplicate_of_index": 56
     }
   ]
 }

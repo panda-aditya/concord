@@ -1,29 +1,5 @@
 {
-  "seed": 0,
   "config": {
-    "preset": "realistic",
-    "n_orders": 60,
-    "orders_per_day": 12,
-    "start_date": "2026-11-02",
-    "settlement_days": 2,
-    "holidays": [
-      "2026-11-09",
-      "2026-11-24",
-      "2026-12-25"
-    ],
-    "fee_bps": {
-      "upi": 150,
-      "card": 200,
-      "netbanking": 190,
-      "wallet": 210
-    },
-    "gst_percent": 18,
-    "method_mix": {
-      "upi": 0.55,
-      "card": 0.25,
-      "netbanking": 0.12,
-      "wallet": 0.08
-    },
     "amount_buckets_rupees": [
       [
         5,
@@ -71,6 +47,48 @@
         200000
       ]
     ],
+    "bank_charge_lines_per_week": 1,
+    "dispute_win_rate": 0.6,
+    "fee_bps": {
+      "card": 200,
+      "netbanking": 190,
+      "upi": 150,
+      "wallet": 210
+    },
+    "gst_percent": 18,
+    "holidays": [
+      "2026-11-09",
+      "2026-11-24",
+      "2026-12-25"
+    ],
+    "ledger_order_id_rate": 0.7,
+    "method_mix": {
+      "card": 0.25,
+      "netbanking": 0.12,
+      "upi": 0.55,
+      "wallet": 0.08
+    },
+    "n_orders": 60,
+    "noise": {
+      "adjustment_rate": 0.05,
+      "batching_rate": 0.1,
+      "date_lag_days": 2,
+      "dispute_rate": 0.01,
+      "duplicate_rate": 0.01,
+      "full_refund_rate": 0.02,
+      "narration_noise": 0.3,
+      "orphan_rate": 0.02,
+      "partial_refund_rate": 0.04,
+      "receipt_mismatch_rate": 0.05,
+      "unexplained_delta_rate": 0.02,
+      "utr_garble_rate": 0.03,
+      "utr_missing_rate": 0.05
+    },
+    "opening_balance_paise": 50000000,
+    "orders_per_day": 12,
+    "partial_payment_rate": 0.01,
+    "preset": "realistic",
+    "price_point_rate": 0.3,
     "price_points_rupees": [
       199,
       299,
@@ -81,30 +99,12 @@
       1999,
       2499
     ],
-    "price_point_rate": 0.3,
-    "whole_rupee_rate": 0.85,
-    "split_payment_rate": 0.03,
-    "partial_payment_rate": 0.01,
-    "ledger_order_id_rate": 0.7,
-    "dispute_win_rate": 0.6,
+    "settlement_days": 2,
     "snapshot_cutoff": true,
     "snapshot_lag_days": 2,
-    "opening_balance_paise": 50000000,
-    "bank_charge_lines_per_week": 1,
-    "noise": {
-      "batching_rate": 0.1,
-      "utr_missing_rate": 0.05,
-      "utr_garble_rate": 0.03,
-      "narration_noise": 0.3,
-      "date_lag_days": 2,
-      "receipt_mismatch_rate": 0.05,
-      "partial_refund_rate": 0.04,
-      "full_refund_rate": 0.02,
-      "dispute_rate": 0.01,
-      "adjustment_rate": 0.05,
-      "unexplained_delta_rate": 0.02,
-      "orphan_rate": 0.02,
-      "duplicate_rate": 0.01
-    }
-  }
+    "split_payment_rate": 0.03,
+    "start_date": "2026-11-02",
+    "whole_rupee_rate": 0.85
+  },
+  "seed": 0
 }

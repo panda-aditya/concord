@@ -23,7 +23,7 @@ from concord.ingest import (
     parse_ledger_csv,
     parse_recon_json,
 )
-from concord.models import Loop, RazorpayTxn, RecordKind, RecordRef, TxnType
+from concord.models import ExceptionCategory, Loop, RazorpayTxn, RecordKind, RecordRef, TxnType
 from concord.synth.generator import SynthDataset, fee_and_tax
 from concord.synth.writer import dataset_texts
 
@@ -134,7 +134,12 @@ def check_dataset(dataset: SynthDataset) -> list[str]:
                 problems.append(f"{match.id}: settlements {settled} != bank {credited}")
 
     for exc in truth.exceptions:
-        if exc.category.value != "unexplained_deduction":
+        if exc.category is ExceptionCategory.UNSETTLED:
+            net = sum(settlement_by_id[r.id].amount for r in exc.records)
+            if abs(net) != exc.amount_at_risk:
+                problems.append(f"{exc.id}: unsettled at risk {exc.amount_at_risk} != |{net}|")
+            continue
+        if exc.category is not ExceptionCategory.UNEXPLAINED_DEDUCTION:
             continue
         settled = sum(
             settlement_by_id[r.id].amount for r in exc.records if r.kind is RecordKind.SETTLEMENT

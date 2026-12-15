@@ -55,6 +55,7 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 | Category accuracy | for true exceptions, the fraction whose assigned category is correct |
 | Throughput | records per second, end to end and per stage, with the machine stated |
 | Human workload | exceptions per 1,000 records; review queue size |
+| Unsafe accepts | auto-accepted Loop B matches where more than one subset of settlements fits the credit, counted even when the pick is right. Ambiguity is computed with a fixed window owned by the eval (not the matcher's own settings), so narrowing the matcher's window can't make it look safer |
 | Agent false-accept rate | agent auto-resolutions that passed the gate but are wrong ÷ agent auto-resolutions |
 | Gate rejects | agent proposals blocked by the gate (count and by reason) |
 | Budget exhaustion | exceptions ending `UNRESOLVED` because a budget ran out |

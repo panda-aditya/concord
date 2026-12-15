@@ -9,7 +9,7 @@ import json
 from datetime import date
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Prob = Annotated[float, Field(ge=0.0, le=1.0)]
 
@@ -110,6 +110,26 @@ class SynthConfig(BaseModel):
     bank_charge_lines_per_week: int = 1
 
     noise: NoiseConfig = NoiseConfig()
+
+    @model_validator(mode="after")
+    def _check(self) -> "SynthConfig":
+        if not self.method_mix:
+            raise ValueError("method_mix is empty")
+        missing = sorted(set(self.method_mix) - set(self.fee_bps))
+        if missing:
+            raise ValueError(f"methods without a fee rate: {missing}")
+        if any(w <= 0 for w in self.method_mix.values()):
+            raise ValueError("method_mix weights must be positive")
+        if any(bps < 0 for bps in self.fee_bps.values()):
+            raise ValueError("fee_bps must be non-negative")
+        if not self.amount_buckets_rupees:
+            raise ValueError("amount_buckets_rupees is empty")
+        for weight, low, high in self.amount_buckets_rupees:
+            if weight <= 0 or low < 1 or high < low:
+                raise ValueError(f"bad amount bucket {(weight, low, high)}")
+        if not self.price_points_rupees or min(self.price_points_rupees) < 1:
+            raise ValueError("price points must be at least ₹1")
+        return self
 
     @property
     def n_days(self) -> int:
