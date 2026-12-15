@@ -92,3 +92,69 @@ Architecture decision records. Each entry: context → decision → alternatives
 **Alternatives.** Keep `httpx` and silence the warning.
 
 **Consequences.** No warning noise in test output; no runtime dependency change.
+
+---
+
+## ADR-008: Confidence in basis points, not floats
+
+**Context.** The plan gives `confidence ∈ [0, 1]`, and also says no floats in the core.
+
+**Decision.** `MatchProposal.confidence_bps` is an int from 0 to 10,000. Ratios elsewhere in the core use the same `Bps` type. Floats are allowed only in `concord.synth` (distribution draws, converted to paise before use) and `concord.eval` (metrics). A test scans the other packages' source for float literals, `float`, `Decimal`, true division and `datetime.timestamp()`.
+
+**Alternatives.** Float confidence (breaks the "no float" rule and makes thresholds compare inexactly). `Decimal` (exact but slower and easy to mix with floats).
+
+**Consequences.** Thresholds are written as integers (`9_500` for 0.95). The dashboard divides for display.
+
+---
+
+## ADR-009: Ledger and bank amounts in rupees, recon in paise
+
+**Context.** Merchants' ledgers and bank exports show rupees with decimals; the Razorpay API returns paise.
+
+**Decision.** Each adapter reads its source's native unit. Rupee strings are parsed exactly with integer arithmetic (`parse_rupees`), accepting grouping commas, `₹` and `INR`, and rejecting more than two decimals. Writers emit plain `123456.78`.
+
+**Alternatives.** Paise everywhere in our own CSVs (less realistic; hides the parsing problem real data has).
+
+**Consequences.** The generator writes rupees for the ledger and bank, paise for recon, so synthetic files look like the real thing.
+
+---
+
+## ADR-010: Bank lines get positional ids
+
+**Context.** Bank statements carry no stable line id, but the eval needs to name bank records in `truth.json`.
+
+**Decision.** Each data row gets `bnk_<line>` (1-based, header excluded, debits included in the count). Duplicate credit lines, identical on value date, amount, narration and reference, are dropped and recorded.
+
+**Alternatives.** Hash of the line content (two identical genuine credits would collide). An id column (real exports don't have one).
+
+**Consequences.** Ids depend on line order, so the generator must write lines in a fixed order. Re-sorting a statement changes its ids.
+
+---
+
+## ADR-011: Settlement invariant verified on real data in Phase 7
+
+**Context.** The plan asks Phase 1 to confirm `settlement.amount == Σ credit − Σ debit` against real test-mode data. That needs Razorpay test keys and seeded payments, which are Phase 7 work.
+
+**Decision.** Phase 1 verifies the invariant against the documented API samples and a hand-built fixture, and marks it **(to verify)** in `DOMAIN.md`. Phase 7 checks it on real rows; if it fails, a new ADR records the real relationship.
+
+**Alternatives.** Pull the Razorpay seeding forward into Phase 1 (blocks on keys and the Checkout capture question).
+
+**Consequences.** Until Phase 7, the generator is the only producer of settlements, and it follows the documented convention.
+
+---
+
+## ADR-012: Names and types in the models
+
+**Context.** A few plan names clash with Python or leave room for drift.
+
+**Decision.**
+- The plan's `Exception` model is `ReconException`, so it doesn't shadow the builtin.
+- Enums are `StrEnum`s, so they serialise as their plain string values.
+- `RazorpayTxn` adds `payment_id`, `method`, `credit_type`, `on_hold`, `settled` and `raw` to the plan's fields; `settled_at` is optional (unsettled rows).
+- `ReconException` adds `amount_at_risk` (paise), used to sort the review queue.
+- `ProposedJournalEntry` adds `category`, so every explained delta names its cause.
+- All models are frozen and forbid unknown fields.
+
+**Alternatives.** Follow the plan's names exactly (shadowing `Exception` invites bugs in `except` clauses).
+
+**Consequences.** The dashboard and API use these names.

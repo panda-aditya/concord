@@ -1,0 +1,116 @@
+"""Adapter for the merchant's internal ledger (orders or invoices) as CSV or JSON.
+
+CSV columns: `id, receipt, customer_ref, amount_due, created_at, status`, plus any extra
+columns, which are kept in `meta`. `amount_due` is in rupees (e.g. `1499.00`) and parsed
+exactly to paise. `created_at` is ISO 8601; without an offset it's read as IST.
+"""
+
+import csv
+import io
+import json
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import cast
+
+from pydantic import ValidationError
+
+from concord.ingest.money import format_rupees, parse_rupees
+from concord.ingest.result import Duplicate, IngestResult
+from concord.ingest.timeutil import IST, parse_timestamp
+from concord.models import LedgerEntry, LedgerStatus
+
+LEDGER_COLUMNS = ("id", "receipt", "customer_ref", "amount_due", "created_at", "status")
+
+
+def _entry_from_row(row: Mapping[str, str]) -> LedgerEntry:
+    meta = {k: v for k, v in row.items() if k not in LEDGER_COLUMNS and v != ""}
+    return LedgerEntry(
+        id=row["id"].strip(),
+        receipt=row["receipt"].strip(),
+        customer_ref=(row.get("customer_ref") or "").strip() or None,
+        amount_due=parse_rupees(row["amount_due"]),
+        created_at=parse_timestamp(row["created_at"], IST),
+        status=LedgerStatus((row.get("status") or "open").strip().lower()),
+        meta=meta,
+    )
+
+
+def _dedupe(entries: Iterable[LedgerEntry], issues: list[str]) -> IngestResult[LedgerEntry]:
+    seen: dict[str, LedgerEntry] = {}
+    kept: list[LedgerEntry] = []
+    duplicates: list[Duplicate] = []
+    for entry in entries:
+        first = seen.get(entry.id)
+        if first is None:
+            seen[entry.id] = entry
+            kept.append(entry)
+            continue
+        identical = first == entry
+        duplicates.append(Duplicate(kept_id=first.id, dropped_id=entry.id, identical=identical))
+        if not identical:
+            issues.append(f"ledger id {entry.id} appears twice with different contents")
+    return IngestResult(records=kept, duplicates=duplicates, issues=issues)
+
+
+def parse_ledger_csv(text: str) -> IngestResult[LedgerEntry]:
+    reader = csv.DictReader(io.StringIO(text))
+    missing = {"id", "receipt", "amount_due", "created_at"} - set(reader.fieldnames or ())
+    if missing:
+        raise ValueError(f"ledger CSV is missing columns: {sorted(missing)}")
+    entries: list[LedgerEntry] = []
+    issues: list[str] = []
+    for line_no, row in enumerate(reader, start=2):
+        try:
+            entries.append(_entry_from_row(row))
+        except (ValueError, ValidationError) as exc:
+            issues.append(f"ledger line {line_no}: {exc}")
+    return _dedupe(entries, issues)
+
+
+def read_ledger_csv(path: Path) -> IngestResult[LedgerEntry]:
+    return parse_ledger_csv(path.read_text(encoding="utf-8"))
+
+
+def parse_ledger_json(text: str) -> IngestResult[LedgerEntry]:
+    """Parse a JSON array of objects with the same fields as the CSV (amounts in rupees)."""
+    data = json.loads(text)
+    if not isinstance(data, list):
+        raise ValueError("ledger JSON must be an array of objects")
+    entries: list[LedgerEntry] = []
+    issues: list[str] = []
+    for index, item in enumerate(cast(list[object], data)):
+        if not isinstance(item, dict):
+            issues.append(f"ledger item {index}: not an object")
+            continue
+        fields = cast(dict[object, object], item)
+        row = {str(k): "" if v is None else str(v) for k, v in fields.items()}
+        try:
+            entries.append(_entry_from_row(row))
+        except (ValueError, ValidationError) as exc:
+            issues.append(f"ledger item {index}: {exc}")
+    return _dedupe(entries, issues)
+
+
+def format_ledger_csv(entries: Iterable[LedgerEntry]) -> str:
+    entries = list(entries)
+    meta_keys = sorted({key for entry in entries for key in entry.meta})
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=[*LEDGER_COLUMNS, *meta_keys], lineterminator="\n")
+    writer.writeheader()
+    for entry in entries:
+        writer.writerow(
+            {
+                "id": entry.id,
+                "receipt": entry.receipt,
+                "customer_ref": entry.customer_ref or "",
+                "amount_due": format_rupees(entry.amount_due),
+                "created_at": entry.created_at.isoformat(),
+                "status": entry.status.value,
+                **entry.meta,
+            }
+        )
+    return out.getvalue()
+
+
+def write_ledger_csv(entries: Iterable[LedgerEntry], path: Path) -> None:
+    path.write_text(format_ledger_csv(entries), encoding="utf-8", newline="")
