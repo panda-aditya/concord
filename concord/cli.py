@@ -52,6 +52,14 @@ def _match(args: argparse.Namespace) -> int:
     directory: Path = args.dataset
     if not directory.is_dir():
         raise SystemExit(f"{directory} is not a directory")
+    inputs_files = {
+        (directory / name).resolve() for name in ("ledger.csv", "recon.json", "bank.csv")
+    }
+    outputs = [Path(p).resolve() for p in (args.db, args.json) if p is not None]
+    if len(set(outputs)) != len(outputs):
+        raise SystemExit("--db and --json must be different files")
+    if inputs_files.intersection(outputs):
+        raise SystemExit("--db and --json must not overwrite the dataset's input files")
     inputs = load_inputs(directory)
     for issue in inputs.issues:
         print(f"ingest: {issue}")

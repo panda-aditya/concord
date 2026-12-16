@@ -16,7 +16,14 @@ from builders import (
 )
 
 from concord.match import MatchConfig, MatchResult, ReconInputs, check, run_matcher
-from concord.models import ExceptionCategory, ExceptionStatus, Loop, Stage
+from concord.models import (
+    ExceptionCategory,
+    ExceptionStatus,
+    Loop,
+    RecordKind,
+    RecordRef,
+    Stage,
+)
 
 
 def run(data: ReconInputs, config: MatchConfig | None = None) -> MatchResult:
@@ -303,3 +310,141 @@ def test_stage_ablation() -> None:
     s1_only = run(data, MatchConfig(stages=(Stage.S1,)))
     assert [p.stage for p in s1_only.accepted] == [Stage.S1]
     assert {p.stage for p in run(data).accepted} == {Stage.S1, Stage.S2}
+
+
+# -- Cases from the Phase 3 review ---------------------------------------------------------
+
+
+def test_size_cap_never_makes_a_payout_look_unique() -> None:
+    """Seven settlements of ₹100 also fit a ₹700 credit, but the search stops at six members;
+    the credit must not be matched to the single ₹700 settlement."""
+    data = inputs(
+        settlements=(
+            settlement("setl_big", 700_00, utr="1793771213AAAAAA", day=0),
+            *(
+                settlement(f"setl_{i}", 100_00, utr=f"17937712{i:02d}BBBBBB", day=0)
+                for i in range(7)
+            ),
+        ),
+        bank=(credit("bnk_000001", 700_00, day=1),),
+    )
+    result = run(data)
+    assert groups(result, Loop.B) == {}
+    (exc,) = [x for x in result.exceptions if any(r.id == "bnk_000001" for r in x.records)]
+    assert exc.category is ExceptionCategory.BATCHED_CREDIT_AMBIGUOUS
+    assert "may be more" in exc.diagnosis
+
+
+def test_unfinished_search_reserves_its_settlements() -> None:
+    """The ₹300 credit's window is too big to search under a cap of 2 candidates, and ₹100 +
+    ₹200 would fit it, so the ₹100 credit can't take the ₹100 settlement."""
+    data = inputs(
+        settlements=(
+            settlement("setl_1", 100_00, utr="1793771213AAAAAA", day=0),
+            settlement("setl_2", 200_00, utr="1793771214BBBBBB", day=1),
+            settlement("setl_3", 999_00, utr="1793771215CCCCCC", day=1),
+        ),
+        bank=(credit("bnk_000001", 100_00, day=0), credit("bnk_000002", 300_00, day=1)),
+    )
+    assert groups(run(data, MatchConfig(subset_max_candidates=2)), Loop.B) == {}
+
+
+def test_credit_naming_an_unpayable_settlement_is_not_matched_by_amount() -> None:
+    zero = settlement("setl_zero", 0, utr="1793771213AAAAAA", day=0)
+    data = inputs(
+        settlements=(zero, settlement("setl_pay", 500_00, utr="1793771214BBBBBB", day=0)),
+        bank=(credit("bnk_000001", 500_00, day=1, narration="NEFT-1793771213AAAAAA-RAZORPAY"),),
+    )
+    result = run(data)
+    assert groups(result, Loop.B) == {}
+    assert "not payable" in next(
+        x.diagnosis for x in result.exceptions if any(r.id == "bnk_000001" for r in x.records)
+    )
+
+
+def test_two_possible_deductions_on_an_anchored_credit_are_not_guessed() -> None:
+    data = inputs(
+        settlements=(
+            settlement("setl_1", 1_000_00, utr="1793771213AAAAAA", day=0),
+            settlement("setl_2", 10_00, utr="1793771214BBBBBB", day=0),
+        ),
+        bank=(credit("bnk_000001", 990_00, day=1, narration="NEFT-1793771213AAAAAA-RAZORPAY"),),
+    )
+    result = run(data)
+    (exc,) = [x for x in result.exceptions if any(r.id == "bnk_000001" for r in x.records)]
+    assert exc.category is ExceptionCategory.UNEXPLAINED_DEDUCTION
+    assert exc.proposed_resolution is None  # ₹10 short of setl_1, or ₹20 short of both
+
+
+def test_another_payers_credit_gets_no_bank_charge_proposal() -> None:
+    data = inputs(
+        settlements=(settlement("setl_1", 1_000_00, utr="1793771213AAAAAA", day=0),),
+        bank=(credit("bnk_000001", 995_00, day=1, narration="ACME PAYROLL"),),
+    )
+    assert categories(run(data)) == {
+        frozenset({"bnk_000001"}): ExceptionCategory.ORPHAN_BANK_CREDIT,
+        frozenset({"setl_1"}): ExceptionCategory.UNSETTLED,
+    }
+
+
+def test_zero_amount_credit_is_flagged_not_lost() -> None:
+    data = inputs(bank=(credit("bnk_000001", 0, day=1),))
+    assert categories(run(data)) == {
+        frozenset({"bnk_000001"}): ExceptionCategory.ORPHAN_BANK_CREDIT
+    }
+
+
+def test_disabled_stage_is_not_reported_as_a_competing_claim() -> None:
+    data = inputs(
+        settlements=(settlement("setl_1", 100_00, utr="1793771213AAAAAA", day=0),),
+        bank=(credit("bnk_000001", 100_00, day=1),),
+    )
+    result = run(data, MatchConfig(stages=(Stage.S1,)))
+    (exc,) = result.exceptions
+    assert exc.category is ExceptionCategory.MISSING_UTR
+    assert "not enabled" in exc.diagnosis
+
+
+def test_receipts_without_letters_or_digits_are_not_keys() -> None:
+    pay = payment("pay_1", 500_00, order_id="order_1", receipt="...")
+    data = inputs(ledger=(ledger("L-1", "---", 500_00),), txns=(pay,))
+    assert groups(run(data), Loop.A) == {}
+
+
+def test_refund_and_overpayment_residue_categories() -> None:
+    pay = payment("pay_1", 100_00, order_id="order_1", receipt="INV-000001")
+    rf = refund("rfnd_1", 20_00, pay, when=at(days=2))
+    over = payment("pay_2", 100_00, order_id="order_2", receipt="INV-000002")
+    data = inputs(
+        ledger=(ledger("L-1", "INV-000001", 100_00), ledger("L-2", "INV-000002", 80_00)),
+        txns=(pay, rf, over),
+    )
+    assert categories(run(data)) == {
+        frozenset({"L-1", "pay_1", "rfnd_1"}): ExceptionCategory.PARTIAL_REFUND,
+        frozenset({"L-2", "pay_2"}): ExceptionCategory.OVERPAYMENT,
+    }
+
+
+def test_refund_of_a_payment_outside_the_export() -> None:
+    absent = payment("pay_9", 100_00, order_id="order_9", receipt="INV-000009")
+    data = inputs(txns=(refund("rfnd_1", 20_00, absent, when=at(days=2)),))
+    (exc,) = run(data).exceptions
+    assert exc.category is ExceptionCategory.ORPHAN_PAYMENT
+    assert "pay_9" in exc.diagnosis
+
+
+def test_conflicting_duplicates_are_held_back() -> None:
+    pay = payment("pay_1", 100_00, order_id="order_1", receipt="INV-000001", settlement="setl_A")
+    data = inputs(
+        ledger=(ledger("L-1", "INV-000001", 100_00),),
+        txns=(pay,),
+        settlements=(settlement("setl_A", 98_00, utr="1793771213AAAAAA", txn_ids=("pay_1",)),),
+        bank=(credit("bnk_000001", 98_00, day=1, narration="NEFT-1793771213AAAAAA-RAZORPAY"),),
+        conflicts=frozenset({RecordRef(kind=RecordKind.RAZORPAY_TXN, id="pay_1")}),
+    )
+    result = run(data)
+    assert result.accepted == ()
+    cats = categories(result)
+    assert cats[frozenset({"pay_1"})] is ExceptionCategory.DUPLICATE
+    assert cats[frozenset({"setl_A"})] is ExceptionCategory.DUPLICATE
+    assert cats[frozenset({"L-1"})] is ExceptionCategory.ORPHAN_LEDGER

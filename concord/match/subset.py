@@ -47,7 +47,9 @@ def find_subsets(
     `target` and `target + slack` (exactly `target` by default).
 
     Depth-first over candidates sorted by amount (largest first) then id, pruned by the sum of
-    what's left. Stops after `max_solutions` solutions or `max_nodes` visited nodes.
+    what's left. Stops after `max_solutions` solutions or `max_nodes` visited nodes, and
+    reports itself incomplete when the `max_size` cap cut off a branch that could still reach
+    the target, so a capped search is never mistaken for a unique answer.
     """
     if slack < 0:
         raise ValueError("slack must be non-negative")
@@ -74,7 +76,13 @@ def find_subsets(
             return
         if remaining <= 0 and len(chosen) >= min_size:
             solutions.append(tuple(sorted(chosen)))
-        if len(chosen) >= max_size or suffix[start] < remaining:
+        if suffix[start] < remaining:
+            return
+        if len(chosen) >= max_size:
+            if remaining > 0 and any(a <= remaining + slack for _, a in items[start:]):
+                # A larger set might still fit; the size cap hides it, so the search can't
+                # claim to have seen every solution.
+                stopped = True
             return
         for i in range(start, len(items)):
             item_id, amount = items[i]

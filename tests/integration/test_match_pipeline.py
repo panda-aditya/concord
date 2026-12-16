@@ -1,13 +1,15 @@
 """The matcher end to end: fixture datasets, the Phase 3 acceptance targets, CLI and store."""
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
 
 from concord.cli import main
 from concord.eval.score import score
-from concord.match import inputs_from_texts, load_inputs, run_matcher
+from concord.match import ReconInputs, inputs_from_texts, load_inputs, run_matcher
+from concord.models import ExceptionCategory, RecordKind, RecordRef
 from concord.store import SqliteStore
 from concord.synth import dataset_texts, generate, preset_config
 from concord.synth.truth import Truth
@@ -82,3 +84,80 @@ def test_store_refuses_to_overwrite_a_run_with_different_content(tmp_path: Path)
 def test_cli_rejects_bad_stages() -> None:
     with pytest.raises(SystemExit, match="--stages"):
         main(["match", str(FIXTURES / "easy-s0-n60"), "--stages", "S4"])
+
+
+def test_conflicting_duplicate_rows_from_ingest_are_held_back() -> None:
+    directory = FIXTURES / "easy-s0-n60"
+    recon = json.loads((directory / "recon.json").read_text(encoding="utf-8"))
+    items = recon["items"]
+    twin = next(i for i in items if i["type"] == "payment")
+    changed = {**twin, "amount": twin["amount"] + 100}
+    recon["items"] = [*items, changed]
+    data = inputs_from_texts(
+        (directory / "ledger.csv").read_text(encoding="utf-8"),
+        json.dumps(recon),
+        (directory / "bank.csv").read_text(encoding="utf-8"),
+    )
+    held = RecordRef(kind=RecordKind.RAZORPAY_TXN, id=twin["entity_id"])
+    assert held in data.conflicts
+    result = run_matcher(data)
+    assert all(held not in p.members for p in result.accepted)
+    assert any(
+        x.category is ExceptionCategory.DUPLICATE and x.records == (held,)
+        for x in result.exceptions
+    )
+
+
+def test_fingerprint_covers_raw_fields_and_ignores_record_order() -> None:
+    data = load_inputs(FIXTURES / "easy-s0-n60")
+    reordered = ReconInputs(
+        ledger=data.ledger[::-1],
+        txns=data.txns[::-1],
+        settlements=data.settlements[::-1],
+        bank=data.bank[::-1],
+    )
+    assert reordered.fingerprint() == data.fingerprint()
+    first = data.txns[0]
+    edited = first.model_copy(update={"raw": {**first.raw, "description": "edited"}})
+    changed = ReconInputs(
+        ledger=data.ledger,
+        txns=(edited, *data.txns[1:]),
+        settlements=data.settlements,
+        bank=data.bank,
+    )
+    assert changed.fingerprint() != data.fingerprint()
+
+
+def test_cli_refuses_to_write_over_its_own_outputs_or_inputs(tmp_path: Path) -> None:
+    directory = FIXTURES / "easy-s0-n60"
+    same = tmp_path / "out.db"
+    with pytest.raises(SystemExit, match="different files"):
+        main(["match", str(directory), "--db", str(same), "--json", str(same)])
+    with pytest.raises(SystemExit, match="input files"):
+        main(["match", str(directory), "--json", str(directory / "recon.json")])
+    assert not same.exists()
+
+
+def test_concurrent_identical_saves_both_succeed(tmp_path: Path) -> None:
+    db = tmp_path / "concord.db"
+    result = run_matcher(load_inputs(FIXTURES / "easy-s0-n60"))
+    errors: list[BaseException] = []
+
+    def save() -> None:
+        try:
+            SqliteStore(db).save_run(result)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=save) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert SqliteStore(db).list_runs() == [(result.run_id, "")]
+
+
+def test_store_rejects_in_memory_paths() -> None:
+    with pytest.raises(ValueError, match="file path"):
+        SqliteStore(":memory:")

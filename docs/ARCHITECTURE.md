@@ -80,6 +80,7 @@ Concord ingests three sources, matches them with a deterministic pipeline, hands
 | `config` | `MatchConfig`: stages to run, date windows, subset-search caps, fee rates, confidence values |
 | `loop_a` | orders built from recon rows (union-find), key tiers from order id to edit-distance receipt, uniqueness checks, residue classification (ADR-016) |
 | `loop_b` | UTR anchors, one bounded subset search per credit, abstention on ties, residue classification and proposed journal entries for short credits (ADR-017) |
+| `orders` | which recon rows form one order; shared by Loop A and the gate |
 | `subset` | `find_subsets`: exact bounded subset-sum over paise, behind the `SubsetFinder` protocol |
 | `gate` | `check(proposal, inputs, consumed, config)`: the only path to acceptance (ADR-018) |
 | `pipeline` | `run_matcher`: runs S1, S2, S3 to a fixed point, gates every proposal, returns a `MatchResult` |

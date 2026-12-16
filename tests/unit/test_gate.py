@@ -169,3 +169,51 @@ def test_a_delta_passes_only_when_journal_entries_explain_it() -> None:
         Loop.B, *members, delta=412, journal_entries=(entry.model_copy(update={"amount": 400}),)
     )
     assert not check(wrong_amount, short, set(), CFG).ok
+
+
+def test_a_match_must_take_the_whole_order() -> None:
+    """Without its refund, the payment alone balances the ledger entry, but the order as a
+    whole nets to 80."""
+    data = inputs(ledger=(ledger("L-1", "INV-1", 100_000),), txns=(PAY, REFUND))
+    verdict = check(proposal(Loop.A, ref(L, "L-1"), ref(T, "pay_1")), data, set(), CFG)
+    assert not verdict.ok
+    assert any("left out of the match: ['rfnd_1']" in r for r in verdict.reasons)
+
+
+def test_journal_entries_must_point_the_right_way() -> None:
+    over = inputs(
+        settlements=(settlement("setl_1", 40_000, utr="UTR1111111111AA"),),
+        bank=(credit("bnk_000001", 40_010, day=1),),
+    )
+    members = (ref(S, "setl_1"), ref(B, "bnk_000001"))
+    shortfall_entry = ProposedJournalEntry(
+        debit_account="Bank charges",
+        credit_account="Razorpay settlements receivable",
+        amount=10,
+        memo="books a shortfall",
+        category=ExceptionCategory.UNEXPLAINED_DEDUCTION,
+    )
+    wrong_way = proposal(Loop.B, *members, delta=-10, journal_entries=(shortfall_entry,))
+    assert not check(wrong_way, over, set(), CFG).ok
+    excess_entry = ProposedJournalEntry(
+        debit_account="Razorpay settlements receivable",
+        credit_account="Suspense",
+        amount=10,
+        memo="books an excess",
+        category=ExceptionCategory.ADJUSTMENT,
+    )
+    right_way = proposal(Loop.B, *members, delta=-10, journal_entries=(excess_entry,))
+    assert check(right_way, over, set(), CFG).ok
+    unrelated = excess_entry.model_copy(update={"debit_account": "Bank charges"})
+    elsewhere = proposal(Loop.B, *members, delta=-10, journal_entries=(unrelated,))
+    assert any("doesn't move" in r for r in check(elsewhere, over, set(), CFG).reasons)
+
+
+def test_held_back_records_are_rejected() -> None:
+    held = inputs(
+        ledger=(ledger("L-1", "INV-1", 100_000),),
+        txns=(PAY,),
+        conflicts=frozenset({ref(T, "pay_1")}),
+    )
+    verdict = check(proposal(Loop.A, ref(L, "L-1"), ref(T, "pay_1")), held, set(), CFG)
+    assert any("conflicting duplicates" in r for r in verdict.reasons)

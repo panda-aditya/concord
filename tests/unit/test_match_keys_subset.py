@@ -103,3 +103,11 @@ def test_subsets_match_brute_force_in_any_order(amounts: list[int], target: int,
     found = find_subsets(target, shuffled, max_size=9, max_solutions=10_000, max_nodes=10**7)
     assert found.complete
     assert list(found.solutions) == expected
+
+
+def test_size_cap_marks_the_search_incomplete() -> None:
+    items = [("big", 700), *((f"s{i}", 100) for i in range(7))]
+    capped = find_subsets(700, items, max_size=6)
+    assert capped.solutions == (("big",),)
+    assert not capped.complete
+    assert find_subsets(700, items, max_size=7).complete

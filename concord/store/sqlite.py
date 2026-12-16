@@ -69,24 +69,38 @@ class ResultsStore(Protocol):
 class SqliteStore:
     def __init__(self, path: Path | str) -> None:
         self.path = str(path)
-        with self._connect() as db:
+        if self.path == ":memory:" or self.path.startswith("file:"):
+            # Each operation opens its own connection, so an in-memory database would vanish
+            # between calls.
+            raise ValueError("SqliteStore needs a file path")
+        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        try:
+            # executescript manages its own transaction; the statements are idempotent.
             db.executescript(_SCHEMA)
+            db.execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
+                (str(SCHEMA_VERSION),),
+            )
             row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-            if row is None:
-                db.execute(
-                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
-                    (str(SCHEMA_VERSION),),
-                )
-            elif row[0] != str(SCHEMA_VERSION):
-                raise ValueError(f"{self.path}: schema version {row[0]}, expected {SCHEMA_VERSION}")
+        finally:
+            db.close()
+        if row[0] != str(SCHEMA_VERSION):
+            raise ValueError(f"{self.path}: schema version {row[0]}, expected {SCHEMA_VERSION}")
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path)
+        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         try:
             db.execute("PRAGMA foreign_keys = ON")
-            with db:
+            # BEGIN IMMEDIATE takes the write lock up front, so two writers saving the same run
+            # can't both see it absent and then collide on insert.
+            db.execute("BEGIN IMMEDIATE")
+            try:
                 yield db
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+            db.execute("COMMIT")
         finally:
             db.close()
 

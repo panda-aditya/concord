@@ -17,7 +17,6 @@ A pair is accepted only when the amounts balance to the paise, the dates fit, an
 unique on both sides. Anything else is left for the residue, never guessed.
 """
 
-import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Set
 from dataclasses import dataclass
@@ -38,6 +37,7 @@ from concord.match.config import MatchConfig
 from concord.match.gate import loop_a_date_problems, signed_gross
 from concord.match.inputs import ReconInputs
 from concord.match.keys import alnum_upper, deletion_variants, receipt_keys, within_one_edit
+from concord.match.orders import order_components
 from concord.models import (
     ExceptionCategory,
     LedgerEntry,
@@ -49,8 +49,6 @@ from concord.models import (
     Stage,
     TxnType,
 )
-
-_PAYMENT_ID = re.compile(r"\bpay_[0-9A-Za-z]+\b")
 
 
 class Tier(IntEnum):
@@ -98,64 +96,12 @@ class OrderGroup:
         return len(self.rows) == 1 and self.rows[0].type is TxnType.PAYMENT
 
 
-class _UnionFind:
-    def __init__(self) -> None:
-        self.parent: dict[str, str] = {}
-
-    def find(self, x: str) -> str:
-        self.parent.setdefault(x, x)
-        root = x
-        while self.parent[root] != root:
-            root = self.parent[root]
-        while self.parent[x] != root:
-            self.parent[x], x = root, self.parent[x]
-        return root
-
-    def union(self, a: str, b: str) -> None:
-        ra, rb = self.find(a), self.find(b)
-        if ra != rb:
-            # Keep the smaller root so the structure doesn't depend on union order.
-            lo, hi = sorted((ra, rb))
-            self.parent[hi] = lo
-
-
-def linked_payment_ids(txn: RazorpayTxn) -> list[str]:
-    """Payment ids a refund or adjustment row points at: its `payment_id`, and for dispute
-    rows any `pay_…` id named in the description."""
-    ids: list[str] = []
-    if txn.payment_id:
-        ids.append(txn.payment_id)
-    description = txn.raw.get("description")
-    if txn.type is TxnType.ADJUSTMENT and isinstance(description, str):
-        ids += [m for m in _PAYMENT_ID.findall(description) if m not in ids]
-    return ids
-
-
 def build_groups(txns: Iterable[RazorpayTxn], config: MatchConfig) -> list[OrderGroup]:
     rows = sorted(txns, key=lambda t: t.entity_id)
-    payments = {t.entity_id for t in rows if t.type is TxnType.PAYMENT}
-    uf = _UnionFind()
-    for t in rows:
-        node = f"txn:{t.entity_id}"
-        uf.find(node)
-        if t.type is TxnType.PAYMENT:
-            if t.order_id:
-                uf.union(node, f"order:{t.order_id}")
-        elif t.type is TxnType.REFUND:
-            if t.payment_id in payments:
-                uf.union(node, f"txn:{t.payment_id}")
-            elif t.order_id:
-                uf.union(node, f"order:{t.order_id}")
-        elif t.type is TxnType.ADJUSTMENT:
-            if t.dispute_id:
-                uf.union(node, f"dispute:{t.dispute_id}")
-            for pid in linked_payment_ids(t):
-                if pid in payments:
-                    uf.union(node, f"txn:{pid}")
-
-    members: dict[str, list[RazorpayTxn]] = defaultdict(list)
-    for t in rows:
-        members[uf.find(f"txn:{t.entity_id}")].append(t)
+    by_id = {t.entity_id: t for t in rows}
+    members: dict[tuple[str, ...], list[RazorpayTxn]] = {}
+    for entity_id, group in order_components(rows).items():
+        members.setdefault(group, []).append(by_id[entity_id])
 
     groups: list[OrderGroup] = []
     for group_rows in members.values():
@@ -186,6 +132,10 @@ def build_groups(txns: Iterable[RazorpayTxn], config: MatchConfig) -> list[Order
         )
     groups.sort(key=lambda g: g.id)
     return groups
+
+
+_MIN_FUZZY_KEY = 4
+"""Shorter receipt keys are too short for one edit to mean a typo rather than another receipt."""
 
 
 def _fuzzy_keys(receipt: str) -> tuple[str, str]:
@@ -299,9 +249,14 @@ class LoopA:
                 continue  # no receipt, or a ledger entry owns this order by its id
             norm, pre = self.group_keys[g.id]
             by_exact[g.receipt].append(g)
-            by_norm[norm].append(g)
-            by_pre[pre].append(g)
+            # A receipt with no letters or digits normalises to "", which identifies nothing.
+            if norm:
+                by_norm[norm].append(g)
+            if pre:
+                by_pre[pre].append(g)
             for key in self.group_fuzzy_keys[g.id]:
+                if len(key) < _MIN_FUZZY_KEY:
+                    continue
                 for variant in set(deletion_variants(key)):
                     by_variant[variant].append(g)
 
@@ -309,12 +264,17 @@ class LoopA:
             mine = _fuzzy_keys(entry.receipt)
             near: dict[str, OrderGroup] = {}
             for key in mine:
+                if len(key) < _MIN_FUZZY_KEY:
+                    continue
                 for variant in set(deletion_variants(key)):
                     for g in by_variant.get(variant, []):
                         if g.id in skip or g.id in near:
                             continue
                         theirs = self.group_fuzzy_keys[g.id]
-                        if any(within_one_edit(a, b) for a, b in zip(mine, theirs, strict=True)):
+                        if any(
+                            min(len(a), len(b)) >= _MIN_FUZZY_KEY and within_one_edit(a, b)
+                            for a, b in zip(mine, theirs, strict=True)
+                        ):
                             near[g.id] = g
             return [g for _, g in sorted(near.items())]
 
@@ -356,8 +316,8 @@ class LoopA:
             norm, pre = receipt_keys(entry.receipt)
             for tier, found in (
                 (Tier.EXACT, by_exact.get(entry.receipt, [])),
-                (Tier.NORMALISED, by_norm.get(norm, [])),
-                (Tier.PREFIXLESS, by_pre.get(pre, [])),
+                (Tier.NORMALISED, by_norm.get(norm, []) if norm else []),
+                (Tier.PREFIXLESS, by_pre.get(pre, []) if pre else []),
             ):
                 for g in found:
                     tiers.setdefault(g.id, (tier, g))
@@ -533,6 +493,15 @@ class LoopA:
                     group.open_hold,
                     f"{group.open_hold} paise held by an open or lost dispute",
                 )
+            elif any(t.type is TxnType.REFUND for t in group.rows):
+                refunded = sum(t.amount for t in group.rows if t.type is TxnType.REFUND)
+                add(
+                    ExceptionCategory.PARTIAL_REFUND,
+                    records,
+                    delta,
+                    f"Razorpay refunded {refunded} paise, leaving {group.gross} received; "
+                    f"the ledger expects {entry.amount_due}",
+                )
             elif delta > 0:
                 add(
                     ExceptionCategory.PARTIAL_PAYMENT,
@@ -542,21 +511,40 @@ class LoopA:
                 )
             else:
                 add(
-                    ExceptionCategory.PARTIAL_REFUND,
+                    ExceptionCategory.OVERPAYMENT,
                     records,
                     delta,
-                    f"received {-delta} paise more than the ledger expects; a refund may be due",
+                    f"received {group.gross} paise against {entry.amount_due} due; "
+                    f"{-delta} paise more than the ledger expects",
                 )
 
         for group in self.groups:
-            if group.id in covered or any(ref in consumed for ref in group.refs):
+            if group.id in covered or all(ref in consumed for ref in group.refs):
                 continue
+            held = [r.id for r in group.refs if r in self.inputs.quarantined]
+            if held:
+                add(
+                    ExceptionCategory.DUPLICATE,
+                    [r for r in group.refs if r not in consumed],
+                    group.gross,
+                    f"order includes {held}, held back for conflicting duplicate rows",
+                )
+                continue
+            refunds = [t for t in group.rows if t.type is TxnType.REFUND]
             if group.payments:
                 add(
                     ExceptionCategory.ORPHAN_PAYMENT,
                     group.refs,
                     group.gross,
                     f"no ledger entry for order {group.order_id or group.receipt or group.id}",
+                )
+            elif refunds:
+                parents = sorted({t.payment_id or "an unknown payment" for t in refunds})
+                add(
+                    ExceptionCategory.ORPHAN_PAYMENT,
+                    group.refs,
+                    group.gross,
+                    f"refund of {', '.join(parents)}, which is not in this export",
                 )
             elif any(t.dispute_id for t in group.rows):
                 add(

@@ -1,8 +1,10 @@
 """The records a matcher run works on, and loading them from a dataset directory."""
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from functools import cached_property
 from pathlib import Path
 
 from concord.ingest import (
@@ -12,6 +14,7 @@ from concord.ingest import (
     parse_ledger_csv,
     parse_recon_json,
 )
+from concord.match.orders import order_components
 from concord.models import BankCredit, LedgerEntry, RazorpayTxn, RecordKind, RecordRef, Settlement
 
 
@@ -28,7 +31,10 @@ class ReconInputs:
     settlements: tuple[Settlement, ...]
     bank: tuple[BankCredit, ...]
     issues: tuple[str, ...] = ()
-    """Ingest issues, kept for the report. The matcher works on whatever parsed."""
+    """Ingest issues, kept for the report."""
+    conflicts: frozenset[RecordRef] = frozenset()
+    """Records whose id appeared more than once with different content. Ingest kept the first
+    copy, but which copy is right is unknown, so the matcher never auto-matches them."""
     ledger_by_id: dict[str, LedgerEntry] = field(init=False, repr=False, compare=False)
     txn_by_id: dict[str, RazorpayTxn] = field(init=False, repr=False, compare=False)
     settlement_by_id: dict[str, Settlement] = field(init=False, repr=False, compare=False)
@@ -64,14 +70,43 @@ class ReconInputs:
             return ref.id in self.settlement_by_id
         return ref.id in self.bank_by_id
 
+    @cached_property
+    def quarantined(self) -> frozenset[RecordRef]:
+        """Records never auto-matched: the conflicting duplicates, and every settlement built
+        from a conflicting recon row (its amount may be wrong)."""
+        bad_txns = {r.id for r in self.conflicts if r.kind is RecordKind.RAZORPAY_TXN}
+        settlements = {
+            RecordRef(kind=RecordKind.SETTLEMENT, id=s.id)
+            for s in self.settlements
+            if bad_txns.intersection(s.txn_ids)
+        }
+        return frozenset({*self.conflicts, *settlements})
+
+    @cached_property
+    def order_of(self) -> dict[str, tuple[str, ...]]:
+        """Recon row id -> ids of every row in the same order (`concord.match.orders`)."""
+        return order_components(self.txns)
+
     def fingerprint(self) -> str:
-        """Hash of the records' content, for run ids."""
+        """Hash of everything the matcher reads, raw fields included, independent of record
+        order, for run ids."""
         h = hashlib.sha256()
-        for group in (self.ledger, self.txns, self.settlements, self.bank):
+        groups = (
+            sorted(self.ledger, key=lambda r: r.id),
+            sorted(self.txns, key=lambda r: r.entity_id),
+            sorted(self.settlements, key=lambda r: r.id),
+            sorted(self.bank, key=lambda r: r.id),
+        )
+        for group in groups:
             for record in group:
-                h.update(record.model_dump_json(exclude={"raw"}).encode("utf-8"))
+                canonical = json.dumps(
+                    record.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+                )
+                h.update(canonical.encode("utf-8"))
                 h.update(b"\n")
             h.update(b"\x1e")
+        for ref in sorted(self.conflicts, key=lambda r: (r.kind.value, r.id)):
+            h.update(f"{ref.kind.value}:{ref.id}\n".encode())
         return h.hexdigest()
 
 
@@ -80,6 +115,25 @@ def inputs_from_texts(ledger_csv: str, recon_json: str, bank_csv: str) -> ReconI
     recon = parse_recon_json(recon_json)
     bank = parse_bank_csv(bank_csv)
     settlements = derive_settlements(recon.records)
+    conflicts = frozenset(
+        [
+            *(
+                RecordRef(kind=RecordKind.LEDGER, id=d.kept_id)
+                for d in ledger.duplicates
+                if not d.identical
+            ),
+            *(
+                RecordRef(kind=RecordKind.RAZORPAY_TXN, id=d.kept_id)
+                for d in recon.duplicates
+                if not d.identical
+            ),
+            *(
+                RecordRef(kind=RecordKind.BANK_CREDIT, id=d.kept_id)
+                for d in bank.duplicates
+                if not d.identical
+            ),
+        ]
+    )
     issues = [
         *(f"ledger: {i}" for i in ledger.issues),
         *(f"recon: {i}" for i in recon.issues),
@@ -92,6 +146,7 @@ def inputs_from_texts(ledger_csv: str, recon_json: str, bank_csv: str) -> ReconI
         settlements=tuple(settlements.records),
         bank=tuple(bank.records),
         issues=tuple(issues),
+        conflicts=conflicts,
     )
 
 

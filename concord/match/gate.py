@@ -24,6 +24,13 @@ from concord.models import (
     TxnType,
 )
 
+CONTROL_ACCOUNTS = {
+    Loop.A: "Accounts receivable",
+    Loop.B: "Razorpay settlements receivable",
+}
+"""The account each loop's delta sits in. A journal entry explains a delta by moving this
+account: crediting it covers a shortfall (positive delta), debiting it covers an excess."""
+
 
 @dataclass(frozen=True)
 class Verdict:
@@ -89,12 +96,25 @@ def lag_problem(credit: BankCredit, settlement: Settlement, config: MatchConfig)
     return None
 
 
-def _explained(proposal: MatchProposal, delta: int) -> bool:
-    if delta == 0:
-        return True
-    if proposal.delta != delta or not proposal.journal_entries:
-        return False
-    return sum(je.amount for je in proposal.journal_entries) == abs(delta)
+def _journal_problem(proposal: MatchProposal, delta: int) -> str | None:
+    """Why the proposal's journal entries don't account for `delta`, or None. Each entry must
+    move the loop's control account, and their signed effect must equal the delta exactly, so
+    an entry booking a shortfall can't explain an excess."""
+    entries = proposal.journal_entries
+    if delta == 0 and not entries:
+        return None
+    control = CONTROL_ACCOUNTS[proposal.loop]
+    effect = 0
+    for je in entries:
+        if je.credit_account == control and je.debit_account != control:
+            effect += je.amount
+        elif je.debit_account == control and je.credit_account != control:
+            effect -= je.amount
+        else:
+            return f"journal entry {je.debit_account} / {je.credit_account} doesn't move {control}"
+    if effect != delta:
+        return f"journal entries move {control} by {effect}, but the delta is {delta}"
+    return None
 
 
 def check(
@@ -114,6 +134,9 @@ def check(
     used = sorted(ref.id for ref in members if ref in consumed)
     if used:
         reasons.append(f"already matched: {used}")
+    held = sorted(ref.id for ref in members if ref in inputs.quarantined)
+    if held:
+        reasons.append(f"held back for conflicting duplicates: {held}")
 
     if proposal.loop is Loop.A:
         delta = _check_loop_a(members, inputs, config, reasons)
@@ -122,8 +145,10 @@ def check(
 
     if proposal.delta != delta:
         reasons.append(f"claimed delta {proposal.delta} but records give {delta}")
-    elif not _explained(proposal, delta):
-        reasons.append(f"delta {delta} not explained by journal entries")
+    else:
+        problem = _journal_problem(proposal, delta)
+        if problem:
+            reasons.append(problem)
     return Verdict(not reasons, tuple(reasons), delta)
 
 
@@ -155,6 +180,14 @@ def _check_loop_a(
     for txn in txns:
         if txn.type is TxnType.REFUND and txn.payment_id and txn.payment_id not in payment_ids:
             reasons.append(f"{txn.entity_id} refunds {txn.payment_id}, which is not in the match")
+    # A match takes whole orders: leaving out a refund or dispute row of an included payment
+    # could make the rest balance when the order as a whole doesn't.
+    included = {t.entity_id for t in txns}
+    left_out = sorted(
+        {rid for t in txns for rid in inputs.order_of.get(t.entity_id, ())} - included
+    )
+    if left_out:
+        reasons.append(f"rows of the same order left out of the match: {left_out}")
 
     if len(ledgers) != 1:
         return 0

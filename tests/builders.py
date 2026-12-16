@@ -10,6 +10,7 @@ from concord.models import (
     LedgerEntry,
     LedgerStatus,
     RazorpayTxn,
+    RecordRef,
     Settlement,
     TxnType,
 )
@@ -160,5 +161,8 @@ def inputs(
     txns: tuple[RazorpayTxn, ...] = (),
     settlements: tuple[Settlement, ...] = (),
     bank: tuple[BankCredit, ...] = (),
+    conflicts: frozenset[RecordRef] = frozenset(),
 ) -> ReconInputs:
-    return ReconInputs(ledger=ledger, txns=txns, settlements=settlements, bank=bank)
+    return ReconInputs(
+        ledger=ledger, txns=txns, settlements=settlements, bank=bank, conflicts=conflicts
+    )

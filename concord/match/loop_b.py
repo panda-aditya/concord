@@ -86,6 +86,9 @@ class _Search:
     """Each solution is the full member set (anchor included)."""
     complete: bool
     note: str = ""
+    considered: tuple[str, ...] = ()
+    """Every settlement the search looked at. When the search didn't finish, any of them could
+    belong to this credit, so other credits can't claim them."""
 
     @property
     def unique(self) -> tuple[str, ...] | None:
@@ -123,8 +126,11 @@ class LoopB:
         self.by_utr: dict[str, list[str]] = defaultdict(list)
         self.by_variant: dict[str, list[str]] = defaultdict(list)
         self.by_prefix: dict[str, list[str]] = defaultdict(list)
-        for s in self.payable:
-            assert s.utr is not None
+        # Every settlement with a UTR is indexed, payable or not: a credit that names one that
+        # can't be paid out must stay unmatched, not fall back to amount-only matching.
+        for s in sorted(inputs.settlements, key=lambda s: s.id):
+            if s.utr is None:
+                continue
             utr = alnum_upper(s.utr)
             self.by_utr[utr].append(s.id)
             for variant in set(deletion_variants(utr)):
@@ -197,6 +203,9 @@ class LoopB:
         min_size = 2 if exact and not allow_single else 1
         if anchor_id is not None:
             anchor = self.inputs.settlement_by_id[anchor_id]
+            if settlement_ref(anchor) in self.inputs.quarantined:
+                note = f"its UTR names {anchor_id}, held back for conflicting duplicate rows"
+                return _Search(anchor_id, (), True, note)
             if settlement_ref(anchor) in consumed:
                 return _Search(anchor_id, (), True, f"its UTR names {anchor_id}, already matched")
             if anchor_id not in self.payable_ids:
@@ -205,34 +214,42 @@ class LoopB:
                 return _Search(anchor_id, (), True, f"its UTR names {anchor_id}, out of window")
             target -= anchor.amount
             min_size = 1
-            if target <= 0 and target + slack >= 0:
-                return _Search(anchor_id, ((anchor_id,),), True)
-        if target <= 0:
-            return _Search(anchor_id, (), True)
+        looked_at: list[str] = [s.id for s in window]
+        if anchor_id is not None:
+            looked_at.append(anchor_id)
+        considered = tuple(sorted(looked_at))
+        # The anchor alone fits when what's left of the target is within the slack.
+        alone = anchor_id is not None and target <= 0 <= target + slack
+        solutions: list[tuple[str, ...]] = [(anchor_id,)] if alone and anchor_id else []
+        # Extra settlements (each at least 1 paisa) fit when the top of the range is positive.
+        top = target + slack
+        if top <= 0:
+            return _Search(anchor_id, tuple(solutions), True, considered=considered)
+        low = max(target, 1)
         if len(window) > cfg.subset_max_candidates:
-            return _Search(
-                anchor_id, (), False, f"{len(window)} settlements in the window; too many to search"
-            )
+            note = f"{len(window)} settlements in the window; too many to search"
+            return _Search(anchor_id, tuple(solutions), False, note, considered)
         found: SubsetSearch = find_subsets(
-            target,
+            low,
             [(s.id, s.amount) for s in window],
             min_size=min_size,
             max_size=cfg.subset_max_size - (1 if anchor_id else 0),
             max_solutions=cfg.subset_max_solutions,
             max_nodes=cfg.subset_max_nodes,
-            slack=slack,
+            slack=top - low,
         )
-        solutions = tuple(
+        solutions += [
             tuple(sorted((anchor_id, *sol))) if anchor_id else sol for sol in found.solutions
-        )
-        return _Search(anchor_id, tuple(sorted(solutions)), found.complete)
+        ]
+        return _Search(anchor_id, tuple(sorted(solutions)), found.complete, considered=considered)
 
     # -- proposals ------------------------------------------------------------------------
 
-    def propose(self, stage: Stage, consumed: Set[RecordRef]) -> list[MatchProposal]:
-        """One search per credit over every subset size, so a single settlement and a batch
-        that both fit are seen together. A credit is matched only if exactly one set of
-        settlements fits it and no other credit's candidate sets use any of them."""
+    def _plan(
+        self, consumed: Set[RecordRef]
+    ) -> tuple[list[BankCredit], dict[str, list[str]], dict[str, _Search], dict[str, set[str]]]:
+        """Each live credit's search, and which credits want each settlement. A credit whose
+        search didn't finish wants everything it looked at."""
         credits = self._live_credits(consumed)
         named = self._named_elsewhere(credits)
         searches: dict[str, _Search] = {}
@@ -244,11 +261,32 @@ class LoopB:
                 continue
             search = self._search(credit, consumed, named, allow_single=True)
             searches[credit.id] = search
-            for solution in search.solutions:
-                for member in solution:
-                    wanted[member].add(credit.id)
+            claimed = search.considered if not search.complete else ()
+            for member in {*claimed, *(m for sol in search.solutions for m in sol)}:
+                wanted[member].add(credit.id)
+        return credits, named, searches, wanted
 
+    def _rule(self, credit: BankCredit, search: _Search, size: int) -> tuple[Stage, str, int]:
+        """The stage, rule name and confidence for a unique fit of `size` settlements."""
         cfg = self.config
+        fuzzy = self.anchors[credit.id].fuzzy
+        if size == 1:
+            if search.anchor is None:
+                return Stage.S2, "amount_date", cfg.conf_b_amount_only
+            if fuzzy:
+                return Stage.S2, "utr_edit1", cfg.conf_b_fuzzy_utr
+            return Stage.S1, "utr_exact", cfg.conf_exact
+        if search.anchor is None:
+            return Stage.S3, "subset_amount_date", cfg.conf_b_subset_unanchored
+        if fuzzy:
+            return Stage.S3, "subset_utr_edit1_anchor", cfg.conf_b_subset_fuzzy_anchor
+        return Stage.S3, "subset_utr_anchor", cfg.conf_b_subset_anchored
+
+    def propose(self, stage: Stage, consumed: Set[RecordRef]) -> list[MatchProposal]:
+        """One search per credit over every subset size, so a single settlement and a batch
+        that both fit are seen together. A credit is matched only if exactly one set of
+        settlements fits it and no other credit could want any of them."""
+        credits, _, searches, wanted = self._plan(consumed)
         proposals: list[MatchProposal] = []
         for credit in credits:
             search = searches.get(credit.id)
@@ -257,22 +295,8 @@ class LoopB:
             members = search.unique
             if any(wanted[sid] != {credit.id} for sid in members):
                 continue
-            anchor = self.anchors[credit.id]
-            if len(members) == 1:
-                if search.anchor is None:
-                    natural, rule, conf = Stage.S2, "amount_date", cfg.conf_b_amount_only
-                elif anchor.fuzzy:
-                    natural, rule, conf = Stage.S2, "utr_edit1", cfg.conf_b_fuzzy_utr
-                else:
-                    natural, rule, conf = Stage.S1, "utr_exact", cfg.conf_exact
-            elif search.anchor is None:
-                natural, rule, conf = Stage.S3, "subset_amount_date", cfg.conf_b_subset_unanchored
-            elif anchor.fuzzy:
-                natural, rule = Stage.S3, "subset_utr_edit1_anchor"
-                conf = cfg.conf_b_subset_fuzzy_anchor
-            else:
-                natural, rule, conf = Stage.S3, "subset_utr_anchor", cfg.conf_b_subset_anchored
-            if not cfg.allows(natural, stage):
+            natural, rule, conf = self._rule(credit, search, len(members))
+            if not self.config.allows(natural, stage):
                 continue
             settlements = tuple(self.inputs.settlement_by_id[sid] for sid in members)
             extra: dict[str, JsonValue] = {"utr": search.anchor, "sets_that_fit": 1}
@@ -351,11 +375,21 @@ class LoopB:
                 refs.append(settlement_ref(self.inputs.settlement_by_id[sid]))
             return refs
 
-        credits = self._live_credits(consumed)
-        named = self._named_elsewhere(credits)
+        for credit in self.inputs.bank:
+            if credit.amount <= 0 and bank_ref(credit) not in consumed:
+                add(
+                    ExceptionCategory.ORPHAN_BANK_CREDIT,
+                    [bank_ref(credit)],
+                    0,
+                    "credit line for 0 paise; nothing to reconcile it against",
+                )
+
+        credits, named, _, wanted = self._plan(consumed)
         for credit in credits:
             here = bank_ref(credit)
             anchor = self.anchors[credit.id]
+            # Narrations name the payer; a UTR-like token also marks a settlement credit.
+            from_razorpay = looks_like_razorpay(credit) or bool(anchor.tokens)
             if anchor.named and anchor.settlement is None:
                 ids = anchor.named
                 category = (
@@ -401,17 +435,35 @@ class LoopB:
                 continue
             if search.solutions:
                 ids = search.solutions[0]
+                rivals = sorted({c for sid in ids for c in wanted[sid]} - {credit.id})
+                if rivals:
+                    add(
+                        ExceptionCategory.BATCHED_CREDIT_AMBIGUOUS,
+                        [here, *settlements_of(ids)],
+                        credit.amount,
+                        f"one set of settlements fits, but {rivals} could also use some of them",
+                    )
+                    continue
+                natural, rule, _ = self._rule(credit, search, len(ids))
+                category = (
+                    ExceptionCategory.BATCHED_CREDIT_AMBIGUOUS
+                    if len(ids) > 1
+                    else ExceptionCategory.MISSING_UTR
+                    if search.anchor is None
+                    else ExceptionCategory.GARBLED_UTR
+                )
                 add(
-                    ExceptionCategory.BATCHED_CREDIT_AMBIGUOUS,
+                    category,
                     [here, *settlements_of(ids)],
                     credit.amount,
-                    "one set of settlements fits, but another credit wants some of them",
+                    f"rule {rule} fits {', '.join(ids)}, but stage {natural} is not enabled "
+                    "in this run",
                 )
                 continue
             if search.note:
                 add(
                     ExceptionCategory.DUPLICATE
-                    if "already matched" in search.note
+                    if "already matched" in search.note or "held back" in search.note
                     else ExceptionCategory.ORPHAN_BANK_CREDIT,
                     [here, *settlements_of([search.anchor] if search.anchor else [])],
                     credit.amount,
@@ -422,7 +474,7 @@ class LoopB:
             short = self._search(
                 credit, consumed, named, slack_from=1, slack=max(0, cfg.max_deduction_paise - 1)
             )
-            if short.unique is not None:
+            if short.unique is not None and (anchor.settlement is not None or from_razorpay):
                 ids = short.unique
                 settlements = [self.inputs.settlement_by_id[sid] for sid in ids]
                 gap = sum(s.amount for s in settlements) - credit.amount
@@ -452,7 +504,7 @@ class LoopB:
                     "no set of settlements explains the difference",
                 )
                 continue
-            if short.solutions:
+            if short.solutions and from_razorpay:
                 add(
                     ExceptionCategory.UNEXPLAINED_DEDUCTION,
                     [here],
