@@ -17,7 +17,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from concord import __version__
-from concord.eval.metrics import RunMetrics, evaluate
+from concord.eval.metrics import RunMetrics, check_coverage, evaluate
 from concord.eval.score import score
 from concord.match import (
     ALL_STAGES,
@@ -105,6 +105,7 @@ def run_dataset(preset: str, seed: int, n: int, config: MatchConfig | None = Non
         started = time.perf_counter_ns()
         result = run_matcher(inputs, cfg)
         elapsed = _ms(started)
+        check_coverage(inputs, result, dataset.truth)
         quick = score(result, dataset.truth)
         steps.append(
             AblationStep(

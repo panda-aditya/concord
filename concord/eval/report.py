@@ -205,7 +205,7 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
     groups = by_preset(report)
     summaries = {p: preset_summary(runs) for p, runs in groups.items()}
     seeds = list(report.seeds)
-    contiguous = len(seeds) > 1 and seeds == list(range(seeds[0], seeds[-1] + 1))
+    contiguous = len(seeds) > 1 and seeds[0] >= 0 and seeds == list(range(seeds[0], seeds[-1] + 1))
     seed_text = f"{seeds[0]}–{seeds[-1]}" if contiguous else ", ".join(str(s) for s in seeds)
     seed_arg = f"{seeds[0]}-{seeds[-1]}" if contiguous else ",".join(str(s) for s in seeds)
     rows_arg = "" if max_rows == 200 else f" --max-rows {max_rows}"
@@ -444,8 +444,10 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
         f"Every exception the runs left for a person: {len(rows):,} in total. "
         f"{truth_counts['exception']:,} hold only true exceptions, "
         f"{truth_counts['match']:,} hold only records of true matches the matcher didn't take, "
-        f"and {truth_counts['mixed']:,} hold both. In all, {missed:,} true matches were not "
-        "accepted; one missed match can leave more than one exception (a ledger entry and its "
+        f"and {truth_counts['mixed']:,} mix records with different truth labels (a true "
+        "match and an exception, or two exception categories). "
+        f"In all, {missed:,} true matches were not accepted; one missed match can leave "
+        "more than one exception (a ledger entry and its "
         "payment, say). *Truth* is a category when every record is a true exception of it, "
         "`match` when every record belongs to a true match, otherwise `mixed`."
     )

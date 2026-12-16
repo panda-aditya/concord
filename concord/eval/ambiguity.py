@@ -8,10 +8,11 @@ one is a *justified abstention*.
 
 Candidates are processed settlements (they have a UTR) with a positive amount, dated 0 to
 `EVAL_WINDOW_DAYS` days before the credit's value date. The only identity evidence the eval
-honours is an exact UTR, compared after normalising case and separators, found anywhere in the
-credit's narration or reference column. A settlement another credit names that way is that
-credit's, so it isn't a candidate here; a settlement this credit names must be in every set. A
-UTR that two settlements share identifies neither, so it counts for nothing.
+honours is an exact UTR, compared after normalising case and separators, in the credit's
+narration or reference column. A credit naming exactly one settlement that way must include it
+in every set, and nobody else may use it. Evidence that doesn't identify one thing counts for
+nothing: a UTR two settlements share, or a credit naming two settlements. A settlement two
+credits both name is contested, and both credits are ambiguous.
 """
 
 from collections import Counter, defaultdict
@@ -19,7 +20,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
 
-from concord.ingest.narration import normalise_utr, utr_candidates
+from concord.ingest.bank import BankCsvFormat
+from concord.ingest.narration import (
+    MAX_UTR_LEN,
+    MIN_UTR_LEN,
+    normalise_utr,
+    utr_candidates,
+)
 from concord.match.inputs import ReconInputs, ist_date
 from concord.models import BankCredit, Settlement
 
@@ -94,14 +101,17 @@ class AmbiguityChecker:
         self._by_utr: dict[str, Settlement] = {
             utr: group[0] for utr, group in by_utr.items() if len(group) == 1
         }
-        self._named: dict[str, frozenset[str]] = {
-            c.id: frozenset(self._by_utr[token].id for token in _tokens(c) if token in self._by_utr)
-            for c in inputs.bank
-        }
-        self._named_by: dict[str, set[str]] = defaultdict(set)
-        for credit_id, settlement_ids in self._named.items():
-            for sid in settlement_ids:
-                self._named_by[sid].add(credit_id)
+        # Each credit's anchor: the one settlement its references name. A credit naming two or
+        # more settlements has conflicting references, so it gets no anchor: the settlements
+        # it names stay ordinary candidates.
+        self._anchor: dict[str, str] = {}
+        for c in inputs.bank:
+            named = {self._by_utr[tok].id for tok in _tokens(c) if tok in self._by_utr}
+            if len(named) == 1:
+                self._anchor[c.id] = named.pop()
+        self._anchored_by: dict[str, set[str]] = defaultdict(set)
+        for credit_id, sid in self._anchor.items():
+            self._anchored_by[sid].add(credit_id)
 
     def check(self, credit: BankCredit) -> CreditAmbiguity:
         earliest = credit.value_date - timedelta(days=EVAL_WINDOW_DAYS)
@@ -109,19 +119,22 @@ class AmbiguityChecker:
         def in_window(s: Settlement) -> bool:
             return earliest <= ist_date(s.created_at) <= credit.value_date
 
-        anchor_ids = self._named.get(credit.id, frozenset())
-        anchors = [s for s in self._payable if s.id in anchor_ids]
-        if len(anchors) != len(anchor_ids) or not all(in_window(s) for s in anchors):
+        anchor_id = self._anchor.get(credit.id)
+        if anchor_id is not None and len(self._anchored_by[anchor_id]) > 1:
+            # Two credits name the same settlement: which one it paid out is contested, so
+            # neither credit has a unique set.
+            return CreditAmbiguity(credit.id, Ambiguity.AMBIGUOUS, 1)
+        anchors = [s for s in self._payable if s.id == anchor_id]
+        if anchor_id is not None and (not anchors or not in_window(anchors[0])):
             # The credit names a settlement it can't be paying: unprocessed, netting to zero
             # or less, or outside the window.
-            return CreditAmbiguity(credit.id, Ambiguity.NONE, len(anchor_ids))
+            return CreditAmbiguity(credit.id, Ambiguity.NONE, 1)
 
+        # A settlement another credit names is that credit's (or contested between others).
         pool = [
             s
             for s in self._payable
-            if s.id not in anchor_ids
-            and in_window(s)
-            and not (self._named_by.get(s.id, set()) - {credit.id})
+            if s.id != anchor_id and in_window(s) and not self._anchored_by.get(s.id)
         ]
         target = credit.amount - sum(s.amount for s in anchors)
         amounts = sorted(s.amount for s in pool if s.amount <= target)
@@ -140,11 +153,18 @@ class AmbiguityChecker:
 
 
 def _tokens(credit: BankCredit) -> set[str]:
-    """Every UTR-like token in the credit's narration and any other column of its bank row
-    (the reference column's name depends on the bank's format), normalised."""
+    """UTR-like tokens in the credit's narration and its reference column (whole, and split
+    into tokens), normalised. Other columns aren't read: a customer reference that happens to
+    look like a UTR isn't evidence."""
     tokens = set(utr_candidates(credit.narration))
-    for value in credit.raw.values():
-        tokens.update(utr_candidates(value))
+    reference = credit.raw.get(_REFERENCE_COLUMN, "")
+    tokens.update(utr_candidates(reference))
+    whole = normalise_utr(reference)
+    if MIN_UTR_LEN <= len(whole) <= MAX_UTR_LEN:
+        tokens.add(whole)
     if credit.utr_extracted:
         tokens.add(normalise_utr(credit.utr_extracted))
     return tokens
+
+
+_REFERENCE_COLUMN = BankCsvFormat().ref_no

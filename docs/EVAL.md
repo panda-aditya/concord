@@ -55,7 +55,7 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 | Category accuracy | flagged true exceptions whose every assigned category is the true one ÷ flagged true exceptions (strict: a record in two clusters with different categories isn't right) |
 | Throughput | records per second end to end (ingest plus all stages, one core), and matcher time for each cumulative ablation step, with the machine stated |
 | Human workload | exceptions per 1,000 records; review queue size |
-| Unsafe accepts | auto-accepted Loop B matches where more than one subset of settlements fits the credit, counted even when the pick is right. Ambiguity is computed by the eval (`concord.eval.ambiguity`): a 14-day window and no caps, never the matcher's own settings, so narrowing the matcher's window can't make it look safer (ADR-020) |
+| Unsafe accepts | auto-accepted Loop B matches where more than one subset of settlements fits the credit, counted even when the pick is right. Ambiguity is computed by the eval (`concord.eval.ambiguity`): a 14-day window and exact counting with none of the matcher's caps. It gives up only above 40 candidates and reports those accepts as unchecked, never as safe. It never uses the matcher's own settings, so narrowing the matcher's window can't make it look safer (ADR-020) |
 | Justified abstentions | true Loop B matches left unaccepted whose credit the eval finds ambiguous |
 | Agent false-accept rate | agent auto-resolutions that passed the gate but are wrong ÷ agent auto-resolutions |
 | Gate rejects | agent proposals blocked by the gate (count and by reason) |
@@ -63,7 +63,7 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 | Mean steps | mean agent steps per exception |
 | Value | ₹ reconciled automatically (ledger amount of Loop A matches plus bank credit of Loop B matches) vs ₹ at risk in exceptions (computed in paise, shown in ₹) |
 
-`report.json` has every metric per seed and per loop. The markdown pools them per preset (counts summed over seeds, then divided) and per loop, shows the worst seed beside precision and match rate, and has a per-seed summary table. Scoring refuses to run if the ingested records aren't exactly the records ground truth partitions, so a dropped row can't flatter a ratio.
+`report.json` has every Phase 4 metric per seed and per loop (match and exception metrics, categories, value, workload, unsafe accepts, wrong accepts, the funnel and the gate-reject count). Gate-reject reasons and the agent metrics arrive with the agent in Phase 5. The markdown pools them per preset (counts summed over seeds, then divided) and per loop, shows the worst seed beside precision and match rate, and has a per-seed summary table. Scoring refuses to run if the ingested records aren't exactly the records ground truth partitions, so a dropped row can't flatter a ratio.
 
 ## Experiments
 
@@ -119,10 +119,10 @@ The full report is [docs/results/phase-4-heldout.md](results/phase-4-heldout.md)
 
 | Preset | Precision (worst seed) | Recall | Match rate (worst seed) | Ceiling | Wrong accepts | Unsafe accepts | Exceptions / 1k records | Records / s |
 |---|---|---|---|---|---|---|---|---|
-| easy | 100.00% (100.00%) | 100.00% | 98.98% (98.67%) | 98.98% | 0 | 0 | 9 | 11,028 |
-| realistic | 100.00% (100.00%) | 99.88% | 96.29% (95.84%) | 96.40% | 0 | 0 | 27 | 10,080 |
-| hard | 99.99% (99.94%) | 98.82% | 90.74% (89.84%) | 91.80% | 1 | 0 | 70 | 6,364 |
-| adversarial | 99.99% (99.93%) | 94.92% | 80.71% (79.13%) | 84.87% | 2 | 0 | 149 | 2,991 |
+| easy | 100.00% (100.00%) | 100.00% | 98.98% (98.67%) | 98.98% | 0 | 0 | 9 | 11,168 |
+| realistic | 100.00% (100.00%) | 99.88% | 96.29% (95.84%) | 96.40% | 0 | 0 | 27 | 10,139 |
+| hard | 99.99% (99.94%) | 98.82% | 90.74% (89.84%) | 91.80% | 1 | 0 | 70 | 6,494 |
+| adversarial | 99.99% (99.93%) | 94.92% | 80.71% (79.13%) | 84.87% | 2 | 0 | 149 | 2,961 |
 
 - **Held-out numbers track the tuning seeds** (Phase 3 table above) to within half a point on every preset (`adversarial` moved most: 80.23% on tuning seeds, 80.71% held out), so the Phase 3 numbers weren't an artefact of the seeds they were checked on.
 - **All three wrong accepts are the known Loop A residual risk** (ADR-016): an unpaid ledger entry and an unbooked payment whose receipts are one character apart, paired by `receipt_edit1`. There's one on `hard` (seed 115) and two on `adversarial` (seeds 100 and 103). Loop B made no wrong accept.

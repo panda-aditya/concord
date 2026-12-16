@@ -11,7 +11,7 @@ ground-truth group). Exception precision and recall and category accuracy are ov
   payment tied between two ledger entries, say) is not counted as right.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from pydantic import BaseModel, ConfigDict
 
@@ -230,21 +230,28 @@ def check_coverage(inputs: ReconInputs, result: MatchResult, truth: Truth) -> No
     """Fail unless ingest produced exactly the records ground truth partitions, and the run
     counted them all. Catches an ingest that silently drops rows (which would flatter match
     rate, or make every ratio 0/0) before anything is scored."""
-    in_truth = {r for m in truth.matches for r in m.members}
-    in_truth |= {r for e in truth.exceptions for r in e.records}
+    placed: Counter[RecordRef] = Counter(r for m in truth.matches for r in m.members)
+    placed.update(r for e in truth.exceptions for r in e.records)
+    in_truth = set(placed)
     ingested = set(inputs.all_refs())
     problems: list[str] = []
     if not ingested:
         problems.append("ingest produced no records")
+    twice = sum(1 for count in placed.values() if count > 1)
+    if twice:
+        problems.append(f"{twice} records sit in more than one ground-truth group")
     missing = in_truth - ingested
     extra = ingested - in_truth
     if missing:
         problems.append(f"{len(missing)} records in ground truth were not ingested")
     if extra:
         problems.append(f"{len(extra)} ingested records are not in ground truth")
-    counted = sum(result.record_counts.values())
-    if counted != len(ingested):
-        problems.append(f"run counted {counted} records, ingest produced {len(ingested)}")
+    # A kind left out of the counts means zero; any other difference is a miscount.
+    per_kind = {k.value: sum(1 for r in ingested if r.kind is k) for k in RecordKind}
+    per_kind = {kind: count for kind, count in per_kind.items() if count}
+    counted = {kind: count for kind, count in result.record_counts.items() if count}
+    if counted != per_kind:
+        problems.append(f"run counted {dict(sorted(counted.items()))}, ingest produced {per_kind}")
     if problems:
         raise CoverageError("; ".join(problems))
 

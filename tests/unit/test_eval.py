@@ -26,6 +26,7 @@ from concord.models import (
     ReconException,
     RecordKind,
     RecordRef,
+    Settlement,
 )
 from concord.synth.truth import Truth, TruthException, TruthMatch, TruthMeta
 
@@ -562,3 +563,60 @@ def test_report_counts_missed_matches_and_reproduces_exactly() -> None:
     assert f"In all, {missed:,} true matches were not accepted" in md
     assert "--seeds 0,2 --n 120 --max-rows 5`" in md
     assert "--max-rows" not in render_markdown(report, max_rows=200).split("## Headline")[0]
+
+
+def _tie() -> tuple[Settlement, ...]:
+    """A 300 settlement today and 100 + 200 twelve days ago: two ways to pay a 300 credit."""
+    return (
+        settlement("s300", 300, utr="UTRAAAA00000300"),
+        settlement("s100", 100, utr="UTRAAAA00000100", day=-12),
+        settlement("s200", 200, utr="UTRAAAA00000200", day=-12),
+    )
+
+
+def test_only_narration_and_reference_columns_are_evidence() -> None:
+    c = credit("c1", 300)
+    stray = c.model_copy(update={"raw": {**c.raw, "customer_ref": "UTRAAAA00000100"}})
+    inp = inputs(settlements=_tie(), bank=(stray,))
+    assert AmbiguityChecker(inp).check(inp.bank_by_id["c1"]).verdict is Ambiguity.AMBIGUOUS
+    # A reference split by a separator still names its settlement as a whole.
+    split = inputs(settlements=_tie(), bank=(credit("c1", 300, ref="UTRAAAA0-0000300"),))
+    assert AmbiguityChecker(split).check(split.bank_by_id["c1"]).verdict is Ambiguity.UNIQUE
+
+
+def test_conflicting_and_contested_references_are_not_identity() -> None:
+    conflicting = inputs(
+        settlements=_tie(),
+        bank=(credit("c1", 300, narration="NEFT-UTRAAAA00000100-RAZORPAY", ref="UTRAAAA00000300"),),
+    )
+    verdict = AmbiguityChecker(conflicting).check(conflicting.bank_by_id["c1"]).verdict
+    assert verdict is Ambiguity.AMBIGUOUS
+    contested = inputs(
+        settlements=(settlement("s300", 300, utr="UTRAAAA00000300"),),
+        bank=(
+            credit("c1", 300, ref="UTRAAAA00000300"),
+            credit("c2", 300, narration="NEFT-UTRAAAA00000300-RAZORPAY"),
+        ),
+    )
+    checker = AmbiguityChecker(contested)
+    for cid in ("c1", "c2"):
+        assert checker.check(contested.bank_by_id[cid]).verdict is Ambiguity.AMBIGUOUS
+
+
+def test_coverage_checks_counts_per_kind_and_one_group_per_record() -> None:
+    from concord.eval.metrics import CoverageError
+
+    inp = inputs(
+        settlements=(settlement("s1", 300, utr="UTRAAAA00000001"),),
+        bank=(credit("c1", 300),),
+    )
+    pair = (ref(S, "s1"), ref(C, "c1"))
+    t = truth(matches=(b_match("m1", *pair),))
+    result = run_matcher(inp)
+    renamed = result.model_copy(
+        update={"record_counts": {**result.record_counts, "bank_credit": 0, "bank": 1}}
+    )
+    with pytest.raises(CoverageError, match="run counted"):
+        evaluate(inp, renamed, t)
+    with pytest.raises(CoverageError, match="more than one ground-truth group"):
+        evaluate(inp, result, truth(matches=(b_match("m1", *pair), b_match("m2", *pair))))
