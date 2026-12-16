@@ -18,11 +18,19 @@ def amount_for_net(net: int, fee_bps: int, gst_percent: int) -> int | None:
     or None if no amount nets to it."""
     if net <= 0:
         return None
-    # The net of an amount is within a paisa or two of amount * (1 - rate), so search near it.
-    rate_denominator = 10_000 * 100
-    rate_numerator = fee_bps * (100 + gst_percent)
-    guess = net * rate_denominator // (rate_denominator - rate_numerator)
-    for amount in range(max(1, guess - 5), guess + 6):
+    # fee = amount * rate, rounded twice (the base fee, then its GST), so it's within
+    # 1 + gst/200 paise of exact, and the net is within that of amount * (1 - rate). With
+    # rate = numerator / denominator, every amount that nets to `net` lies in
+    # [(net - slack) / (1 - rate), (net + slack) / (1 - rate)].
+    denominator = 10_000 * 100
+    numerator = fee_bps * (100 + gst_percent)
+    if numerator >= denominator:
+        return None  # the fee takes the whole payment, or more
+    slack = 2 + gst_percent // 200
+    keep = denominator - numerator
+    low = max(1, (net - slack) * denominator // keep)
+    high = -(-(net + slack) * denominator // keep)
+    for amount in range(low, high + 1):
         fee, _tax = fee_and_tax(amount, fee_bps, gst_percent)
         if amount - fee == net:
             return amount

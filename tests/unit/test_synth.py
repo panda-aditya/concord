@@ -10,6 +10,7 @@ from concord.models import ExceptionCategory, Loop
 from concord.synth import (
     DATASET_FILES,
     PRESETS,
+    SynthConfig,
     SynthDataset,
     clean_config,
     dataset_texts,
@@ -442,3 +443,71 @@ def test_amount_for_net_is_exact(net: int, bps: int) -> None:
     assert amount is not None
     assert amount - fee_and_tax(amount, bps, 18)[0] == net
     assert amount_for_net(0, bps, 18) is None
+
+
+def _tiny(**update: object) -> SynthConfig:
+    """Fixed ₹100 orders, two a day, no noise but ties: small enough to reason about."""
+    base = clean_config(3)
+    return base.model_copy(
+        update={
+            "orders_per_day": 2,
+            "price_point_rate": 1.0,
+            "price_points_rupees": (100,),
+            "split_payment_rate": 0.0,
+            "noise": base.noise.model_copy(update={"tie_rate": 1.0}),
+            **update,
+        }
+    )
+
+
+def test_tie_payment_uses_the_method_it_was_sized_for() -> None:
+    """A method name the generator would treat as falsy must still be the one used."""
+    config = _tiny(
+        method_mix={"": 0.5, "upi": 0.5},
+        fee_bps={"": 0, "upi": 200},
+    )
+    for seed in range(10):
+        # An empty method name doesn't survive export, so check the generator's own
+        # settlements rather than re-ingesting.
+        dataset = generate(config, seed)
+        totals = [s.amount for s in dataset.settlements]
+        for txn in dataset.recon_rows:
+            if txn.order_receipt and int(txn.order_receipt[4:]) > 3:
+                assert txn.settlement_id is not None
+                tied = next(s for s in dataset.settlements if s.id == txn.settlement_id)
+                assert totals.count(tied.amount) >= 2
+
+
+def test_tie_order_can_land_on_a_weekend_order_day() -> None:
+    """Friday Nov 13 2026 start: Saturday's order settles on Wednesday with Monday's."""
+    from datetime import date
+
+    config = _tiny(
+        start_date=date(2026, 11, 13),
+        fee_bps=dict.fromkeys(("upi", "card", "netbanking", "wallet"), 0),
+    )
+    found = False
+    for seed in range(20):
+        dataset = generate(config, seed)
+        assert check_dataset(dataset) == []
+        found = found or any(int(e.id[2:]) > 3 for e in dataset.ledger_rows)
+    assert found
+
+
+def test_t_plus_zero_is_rejected() -> None:
+    from concord.synth import SynthConfig
+
+    with pytest.raises(ValueError, match="greater than or equal to 1"):
+        SynthConfig.model_validate({**SynthConfig().model_dump(), "settlement_days": 0})
+
+
+@pytest.mark.parametrize(
+    ("net", "bps", "gst", "expected"),
+    [(1000, 9900, 0, 99_951), (1000, 8000, 25, None), (99_999, 9900, 0, 9_999_851)],
+)
+def test_amount_for_net_at_extreme_fee_rates(
+    net: int, bps: int, gst: int, expected: int | None
+) -> None:
+    from concord.fees import amount_for_net
+
+    assert amount_for_net(net, bps, gst) == expected

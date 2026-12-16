@@ -317,7 +317,7 @@ Ambiguity is not a truth property: a batched credit where two subsets of settlem
 - **The order is ordinary.** It's booked in the ledger as paid, paid once, and matched in Loop A. Its amount is the exact amount that nets to the gap after the fee and GST for its payment method (`concord.fees.amount_for_net`). It takes the next receipt and ledger numbers after the `n_orders` regular orders.
 - **No tie in some cases.** None is made when the gap is under ₹10 or over the largest order amount, or when no order day settles on that day. None is made when the order day is after the snapshot day, so a later snapshot still only adds to an earlier one.
 - **Draws are scoped to `tie:<day>`**, so the knob doesn't shift any other draw.
-- **What else moves.** Generator version 5. The fixtures and the CI baseline are regenerated: realistic's match rate moved from 96.12% to 96.13%.
+- **What else moves.** Generator version 5. The fixtures and the CI baseline are regenerated: realistic's match rate moved from 96.12% to 96.13%. `settlement_days` must now be at least 1: the generator settles a day's payments at mid-day, so T+0 had always settled evening payments before they existed, tie orders or not.
 
 **Alternatives.**
 - **Fixed-price days.** Making two whole days identical would need every order and every refund on both to line up, which almost never happens.
@@ -326,9 +326,8 @@ Ambiguity is not a truth property: a batched credit where two subsets of settlem
 
 **Consequences.**
 - **Ties now appear.** On the held-out report (seeds 100–119, 2,000 orders), the eval finds ambiguous credits on every preset except `easy`. It counts 47 unsafe accepts: 2 on `realistic`, 10 on `hard` and 35 on `adversarial`. It counts 113 justified abstentions: 17 on `hard` and 96 on `adversarial`. The matcher's pick was right in all 47, and Loop B still makes no wrong accept.
-- **The 47 accepts aren't ties the matcher missed.** It sees exactly one fitting set each time, because it has already given the twin settlement to another credit, on evidence the eval doesn't count as identity:
-  - 25 rest on a UTR one character off (`utr_edit1`, `subset_utr_edit1_anchor`);
-  - 7 on an exact-UTR anchor plus a subset;
-  - 15 on amount and date alone (`amount_date`, `subset_amount_date`).
-  So ADR-017's abstain-on-ties holds per credit, but ownership taken on weak evidence decides later credits. Whether to treat ownership won on a one-edit UTR or on amount alone as provisional is a matcher decision for later. This change leaves the matcher alone, so the metric reports what the Phase 3 matcher does.
+- **The 47 accepts aren't ties the matcher missed.** In each, the matcher sees one fitting set because it trusts evidence the eval doesn't count as identity:
+  - **25 rest on the credit's own UTR, one character off** (`utr_edit1`, `subset_utr_edit1_anchor`). The near-miss UTR picks the settlement.
+  - **The other 22** rest on an exact-UTR anchor plus a subset (7) or on amount and date alone (15). In all 22, another credit had already been given an alternative settlement, on similar evidence. In 9 of them a further alternative was also beyond the matcher's 10-day look-back (the eval looks back 14 days).
+  So ADR-017's abstain-on-ties holds for the candidates the matcher considers. The open question is how much a one-edit UTR, or a settlement already given to another credit, should narrow them. That's a matcher decision for later. This change leaves the matcher alone, so the metric reports what the Phase 3 matcher does.
 - Each tie adds one order, so a `tie_rate` dataset has slightly more than `n_orders` orders.

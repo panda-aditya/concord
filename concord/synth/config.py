@@ -66,8 +66,9 @@ class SynthConfig(BaseModel):
     n_orders: int = Field(default=500, ge=1, le=1_000_000)
     orders_per_day: int = Field(default=12, ge=1)
     start_date: date = date(2026, 11, 2)
-    settlement_days: int = Field(default=2, ge=0, le=10)
-    """Settlement cycle T+N in business days."""
+    settlement_days: int = Field(default=2, ge=1, le=10)
+    """Settlement cycle T+N in business days. At least 1: the generator settles a day's
+    payments at mid-day, so T+0 would settle evening payments before they exist."""
     holidays: tuple[date, ...] = (
         date(2026, 11, 9),
         date(2026, 11, 24),

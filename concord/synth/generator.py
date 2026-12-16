@@ -234,7 +234,8 @@ class _Generator:
         created: datetime,
         method: str | None = None,
     ) -> _Draft:
-        method = method or self.draw_method()
+        if method is None:
+            method = self.draw_method()
         r = self.rng("methods")
         fee, tax = fee_and_tax(amount, self.cfg.fee_bps[method], self.cfg.gst_percent)
         card = None
@@ -585,21 +586,20 @@ class _Generator:
         self.enter(f"tie:{day.isoformat()}")
         if not self.chance("ties", self.noise.tie_rate) or net <= 0:
             return None
+        # The latest order date that settles on `day`. It depends only on the config, never on
+        # the snapshot, so every snapshot that has this tie puts it on the same day.
         last_order_day = cfg.start_date + timedelta(days=(cfg.n_orders - 1) // cfg.orders_per_day)
-        order_day = next(
-            (
-                day - timedelta(days=back)
-                for back in range(15)
-                if self.cal.add_business_days(day - timedelta(days=back), cfg.settlement_days)
-                == day
-            ),
-            None,
-        )
-        if (
-            order_day is None
-            or not cfg.start_date <= order_day <= last_order_day
-            or (self.as_of is not None and order_day > self.as_of)
-        ):
+        order_day: date | None = None
+        candidate = min(day, last_order_day)
+        while candidate >= cfg.start_date:
+            settles = self.cal.add_business_days(candidate, cfg.settlement_days)
+            if settles == day:
+                order_day = candidate
+                break
+            if settles < day:
+                break
+            candidate -= timedelta(days=1)
+        if order_day is None or (self.as_of is not None and order_day > self.as_of):
             return None
         largest = max(high for _w, _low, high in cfg.amount_buckets_rupees) * 100
         target = next(
