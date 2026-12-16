@@ -51,6 +51,10 @@ class NoiseConfig(BaseModel):
     """Rate of orphans in each source: unpaid ledger entries, unbooked payments, stray credits."""
     duplicate_rate: Prob = 0.0
     """Chance each exported row is duplicated in its export."""
+    tie_rate: Prob = 0.0
+    """Chance a settlement gets one extra, ordinary order sized so the settlement's total equals,
+    to the paisa, that of a larger settlement from the previous week (when there is one). A bank
+    credit for either can then be paid by either, so amounts alone can't say which it was."""
 
 
 class SynthConfig(BaseModel):
@@ -62,8 +66,9 @@ class SynthConfig(BaseModel):
     n_orders: int = Field(default=500, ge=1, le=1_000_000)
     orders_per_day: int = Field(default=12, ge=1)
     start_date: date = date(2026, 11, 2)
-    settlement_days: int = Field(default=2, ge=0, le=10)
-    """Settlement cycle T+N in business days."""
+    settlement_days: int = Field(default=2, ge=1, le=10)
+    """Settlement cycle T+N in business days. At least 1: the generator settles a day's
+    payments at mid-day, so T+0 would settle evening payments before they exist."""
     holidays: tuple[date, ...] = (
         date(2026, 11, 9),
         date(2026, 11, 24),
@@ -183,6 +188,7 @@ PRESETS: dict[str, SynthConfig] = {
             unexplained_delta_rate=0.02,
             orphan_rate=0.02,
             duplicate_rate=0.01,
+            tie_rate=0.03,
         ),
     ),
     "hard": SynthConfig(
@@ -205,6 +211,7 @@ PRESETS: dict[str, SynthConfig] = {
             unexplained_delta_rate=0.05,
             orphan_rate=0.05,
             duplicate_rate=0.03,
+            tie_rate=0.08,
         ),
     ),
     "adversarial": SynthConfig(
@@ -227,6 +234,7 @@ PRESETS: dict[str, SynthConfig] = {
             unexplained_delta_rate=0.1,
             orphan_rate=0.1,
             duplicate_rate=0.05,
+            tie_rate=0.15,
         ),
     ),
 }

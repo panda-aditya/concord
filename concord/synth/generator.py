@@ -27,7 +27,7 @@ from functools import partial as partial_fn
 
 from pydantic import JsonValue
 
-from concord.fees import fee_and_tax, round_half_up_div
+from concord.fees import amount_for_net, fee_and_tax, round_half_up_div
 from concord.ingest.bank import BankLine, bank_line_id
 from concord.ingest.money import format_rupees
 from concord.ingest.timeutil import IST, to_unix
@@ -46,7 +46,7 @@ from concord.synth.calendar import BusinessCalendar
 from concord.synth.config import SynthConfig
 from concord.synth.truth import Truth, TruthDuplicate, TruthException, TruthMatch, TruthMeta
 
-GENERATOR_VERSION = "4"
+GENERATOR_VERSION = "5"
 
 _BASE62 = string.digits + string.ascii_letters
 _UTR_TAIL = string.ascii_lowercase + string.digits
@@ -133,6 +133,7 @@ class _Generator:
         self._scope = "global"
         self._id_counters: dict[str, int] = {}
         self._used_ids: set[str] = set()
+        self._ties = 0
         last_order_day = config.start_date + timedelta(days=config.n_days - 1)
         self.as_of: date | None = (
             self.cal.add_business_days(last_order_day, config.snapshot_lag_days)
@@ -220,10 +221,22 @@ class _Generator:
 
     # -- Loop A: orders, payments, refunds, disputes ----------------------------------------------
 
-    def payment(self, order_id: str, receipt: str, amount: int, created: datetime) -> _Draft:
+    def draw_method(self) -> str:
         methods = sorted(self.cfg.method_mix)
         r = self.rng("methods")
-        method = r.choices(methods, weights=[self.cfg.method_mix[m] for m in methods])[0]
+        return r.choices(methods, weights=[self.cfg.method_mix[m] for m in methods])[0]
+
+    def payment(
+        self,
+        order_id: str,
+        receipt: str,
+        amount: int,
+        created: datetime,
+        method: str | None = None,
+    ) -> _Draft:
+        if method is None:
+            method = self.draw_method()
+        r = self.rng("methods")
         fee, tax = fee_and_tax(amount, self.cfg.fee_bps[method], self.cfg.gst_percent)
         card = None
         if method == "card":
@@ -549,6 +562,9 @@ class _Generator:
             net = sum(d.credit - d.debit for d in pending)
             is_last = day >= last_due and not any(k > day for k in due)
             if pending and (net > 0 or is_last):
+                tie = self.tie_order(day, net, settlements)
+                if tie is not None:
+                    pending.append(tie)
                 self.enter(f"settlement:{day.isoformat()}")
                 processed = net > 0 and (self.as_of is None or day <= self.as_of)
                 txns_here, settlement = self.make_settlement(day, pending, processed)
@@ -557,6 +573,69 @@ class _Generator:
                 pending = []
             day = self.cal.roll_forward(day + timedelta(days=1))
         return txns, settlements
+
+    def tie_order(self, day: date, net: int, earlier: list[Settlement]) -> _Draft | None:
+        """With chance `tie_rate`, one extra order that makes this settlement's total equal a
+        larger settlement's from the previous week, so the two are indistinguishable by amount.
+
+        The order is ordinary in every other way: booked in the ledger, paid once, matched in
+        Loop A. It's placed on the latest order day that settles on `day`, and only if that day
+        exists by the snapshot, so a later snapshot only adds to an earlier one.
+        """
+        cfg = self.cfg
+        self.enter(f"tie:{day.isoformat()}")
+        if not self.chance("ties", self.noise.tie_rate) or net <= 0:
+            return None
+        # The latest order date that settles on `day`. It depends only on the config, never on
+        # the snapshot, so every snapshot that has this tie puts it on the same day.
+        last_order_day = cfg.start_date + timedelta(days=(cfg.n_orders - 1) // cfg.orders_per_day)
+        order_day: date | None = None
+        candidate = min(day, last_order_day)
+        while candidate >= cfg.start_date:
+            settles = self.cal.add_business_days(candidate, cfg.settlement_days)
+            if settles == day:
+                order_day = candidate
+                break
+            if settles < day:
+                break
+            candidate -= timedelta(days=1)
+        if order_day is None or (self.as_of is not None and order_day > self.as_of):
+            return None
+        largest = max(high for _w, _low, high in cfg.amount_buckets_rupees) * 100
+        target = next(
+            (
+                s
+                for s in reversed(earlier)
+                if day - timedelta(days=7) <= self.ist_date(s.created_at) < day
+                and 1_000 <= s.amount - net <= largest
+            ),
+            None,
+        )
+        if target is None:
+            return None
+        method = self.draw_method()
+        amount = amount_for_net(target.amount - net, cfg.fee_bps[method], cfg.gst_percent)
+        if amount is None:
+            return None
+
+        self._ties += 1
+        n = cfg.n_orders + self._ties
+        receipt, ledger_id = f"INV-{n:06d}", f"L-{n:06d}"
+        order_id = self.new_id("order_")
+        created = self.at(order_day, 8, 23, "orders")
+        meta: dict[str, str] = {}
+        if self.chance("ledger_order_id", cfg.ledger_order_id_rate):
+            meta["rzp_order_id"] = order_id
+        customer = f"CUST-{self.rng('customers').randint(1, cfg.n_orders // 3 + 1):05d}"
+        ledger_created = created - timedelta(seconds=self.rng("orders").randint(0, 120))
+        self.book_ledger(
+            ledger_id, receipt, customer, ledger_created, meta, amount, LedgerStatus.PAID, {}
+        )
+        pay_time = created + timedelta(seconds=self.rng("orders").randint(30, 900))
+        pay = self.payment(order_id, receipt, amount, pay_time, method)
+        self.drafts.append(pay)
+        self.matches_a.append((RecordRef(kind=RecordKind.LEDGER, id=ledger_id), self.txn_ref(pay)))
+        return pay
 
     def make_settlement(
         self, day: date, rows: list[_Draft], processed: bool

@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from concord.models import ExceptionCategory, Loop
 from concord.synth import (
     DATASET_FILES,
     PRESETS,
+    SynthConfig,
     SynthDataset,
     clean_config,
     dataset_texts,
@@ -237,6 +239,7 @@ def test_config_json_is_canonical() -> None:
         ({"amount_buckets_rupees": ((1, 500, 100),)}, "bad amount bucket"),
         ({"amount_buckets_rupees": ((1, 0, 100),)}, "bad amount bucket"),
         ({"price_points_rupees": (0,)}, "price points"),
+        ({"noise": {"tie_rate": 1.5}}, "less than or equal to 1"),
     ],
 )
 def test_config_validation(update: dict[str, object], message: str) -> None:
@@ -378,3 +381,133 @@ def test_check_catches_ledger_rows_and_debits_after_the_snapshot_day() -> None:
     problems = check_dataset(dataset)
     assert any("ledger rows after the snapshot day" in p for p in problems)
     assert any("statement lines after the snapshot day" in p for p in problems)
+
+
+def _with_ties(preset: str, n: int, rate: float) -> SynthDataset:
+    config = preset_config(preset, n)
+    noise = config.noise.model_copy(update={"tie_rate": rate})
+    return generate(config.model_copy(update={"noise": noise}), 0)
+
+
+def test_tie_orders_make_settlement_totals_coincide() -> None:
+    """Every tie order is an ordinary paid, matched order, and its settlement's total equals
+    an earlier settlement's to the paisa."""
+    n = 600
+    dataset = _with_ties("realistic", n, 1.0)
+    assert check_dataset(dataset) == []
+    # Ledger exports can repeat a row (duplicate noise), so count entries by id.
+    tie_ledger = list({e.id: e for e in dataset.ledger_rows if int(e.id[2:]) > n}.values())
+    assert tie_ledger, "a tie rate of 1 should add tie orders"
+    tie_receipts = {e.receipt for e in tie_ledger}
+    tie_txns = [t for t in dataset.recon_rows if t.order_receipt in tie_receipts]
+    assert len(tie_txns) == len(tie_ledger)
+    matched = {r.id for m in dataset.truth.matches for r in m.members}
+    assert {e.id for e in tie_ledger} <= matched
+    by_id = {s.id: s for s in dataset.settlements}
+    for txn in tie_txns:
+        assert txn.settlement_id is not None
+        tied = by_id[txn.settlement_id]
+        day = tied.created_at.astimezone(IST).date()
+        assert any(
+            s.amount == tied.amount
+            and s.id != tied.id
+            and day - timedelta(days=7) <= s.created_at.astimezone(IST).date() < day
+            for s in dataset.settlements
+        )
+
+
+def test_tie_rate_zero_adds_nothing() -> None:
+    n = 300
+    dataset = _with_ties("realistic", n, 0.0)
+    assert all(int(e.id[2:]) <= n for e in dataset.ledger_rows)
+
+
+def test_ties_make_some_bank_credits_ambiguous() -> None:
+    """With ties on, the eval's own check finds credits more than one set of settlements pays."""
+    from concord.eval.ambiguity import Ambiguity, AmbiguityChecker
+    from concord.match.inputs import inputs_from_texts
+
+    texts = dataset_texts(generate(preset_config("adversarial", 2000), 0))
+    inputs = inputs_from_texts(texts["ledger.csv"], texts["recon.json"], texts["bank.csv"])
+    checker = AmbiguityChecker(inputs)
+    verdicts = [checker.check(c).verdict for c in inputs.bank]
+    assert Ambiguity.AMBIGUOUS in verdicts
+
+
+@pytest.mark.parametrize("net", [1, 2, 99, 1_000, 48_722, 9_999_999, 1_23_45_678])
+@pytest.mark.parametrize("bps", [150, 190, 200, 210])
+def test_amount_for_net_is_exact(net: int, bps: int) -> None:
+    from concord.fees import amount_for_net
+
+    amount = amount_for_net(net, bps, 18)
+    assert amount is not None
+    assert amount - fee_and_tax(amount, bps, 18)[0] == net
+    assert amount_for_net(0, bps, 18) is None
+
+
+def _tiny(**update: object) -> SynthConfig:
+    """Fixed ₹100 orders, two a day, no noise but ties: small enough to reason about."""
+    base = clean_config(3)
+    return base.model_copy(
+        update={
+            "orders_per_day": 2,
+            "price_point_rate": 1.0,
+            "price_points_rupees": (100,),
+            "split_payment_rate": 0.0,
+            "noise": base.noise.model_copy(update={"tie_rate": 1.0}),
+            **update,
+        }
+    )
+
+
+def test_tie_payment_uses_the_method_it_was_sized_for() -> None:
+    """A method name the generator would treat as falsy must still be the one used."""
+    config = _tiny(
+        method_mix={"": 0.5, "upi": 0.5},
+        fee_bps={"": 0, "upi": 200},
+    )
+    for seed in range(10):
+        # An empty method name doesn't survive export, so check the generator's own
+        # settlements rather than re-ingesting.
+        dataset = generate(config, seed)
+        totals = [s.amount for s in dataset.settlements]
+        for txn in dataset.recon_rows:
+            if txn.order_receipt and int(txn.order_receipt[4:]) > 3:
+                assert txn.settlement_id is not None
+                tied = next(s for s in dataset.settlements if s.id == txn.settlement_id)
+                assert totals.count(tied.amount) >= 2
+
+
+def test_tie_order_can_land_on_a_weekend_order_day() -> None:
+    """Friday Nov 13 2026 start: Saturday's order settles on Wednesday with Monday's."""
+    from datetime import date
+
+    config = _tiny(
+        start_date=date(2026, 11, 13),
+        fee_bps=dict.fromkeys(("upi", "card", "netbanking", "wallet"), 0),
+    )
+    found = False
+    for seed in range(20):
+        dataset = generate(config, seed)
+        assert check_dataset(dataset) == []
+        found = found or any(int(e.id[2:]) > 3 for e in dataset.ledger_rows)
+    assert found
+
+
+def test_t_plus_zero_is_rejected() -> None:
+    from concord.synth import SynthConfig
+
+    with pytest.raises(ValueError, match="greater than or equal to 1"):
+        SynthConfig.model_validate({**SynthConfig().model_dump(), "settlement_days": 0})
+
+
+@pytest.mark.parametrize(
+    ("net", "bps", "gst", "expected"),
+    [(1000, 9900, 0, 99_951), (1000, 8000, 25, None), (99_999, 9900, 0, 9_999_851)],
+)
+def test_amount_for_net_at_extreme_fee_rates(
+    net: int, bps: int, gst: int, expected: int | None
+) -> None:
+    from concord.fees import amount_for_net
+
+    assert amount_for_net(net, bps, gst) == expected

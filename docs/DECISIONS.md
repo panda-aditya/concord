@@ -307,4 +307,27 @@ Ambiguity is not a truth property: a batched credit where two subsets of settlem
 - Reusing the matcher's subset search for ambiguity, which would let a narrower matcher window or tighter caps make accepts look safe.
 - Gating on per-seed numbers, which makes the gate brittle at 500 orders.
 
-**Consequences.** The noise sweep and the 1k/10k/100k scale runs listed in EVAL.md are not in v1; the runner takes any preset, seed and size, so both are a loop over `run_dataset` when needed (Phase 9 at the latest). Per-stage throughput is shown as cumulative ablation timings, not separately timed stages. The generator doesn't produce exact-paise ties between sets of settlements, so on generated data the unsafe-accept count is 0 by construction of the data, not only by the matcher's care; ties are tested with hand-built cases until the generator gets a knob for them.
+**Consequences.** The noise sweep and the 1k/10k/100k scale runs listed in EVAL.md are not in v1; the runner takes any preset, seed and size, so both are a loop over `run_dataset` when needed (Phase 9 at the latest). Per-stage throughput is shown as cumulative ablation timings, not separately timed stages. Generator version 4 didn't produce exact-paise ties between sets of settlements, so on its data the unsafe-accept count was 0 by construction of the data, not only by the matcher's care. ADR-021 adds a knob for them.
+
+## ADR-021: A generator knob for exact-paise settlement ties
+
+**Context.** ADR-020's unsafe-accept metric counts Loop B accepts of a bank credit that more than one set of settlements could pay. On generator version 4 it was 0 on every held-out dataset, but only because the data had no ties: a settlement total is the sum of many odd paise amounts, so two sets almost never add up to the same paisa. Real merchants do produce ties (a subscription business selling one plan, a day that happens to settle the same as last Tuesday), and an unanchored credit then can't be told apart by amount.
+
+**Decision.** `NoiseConfig.tie_rate` (0 to 1; `easy` 0, `realistic` 0.03, `hard` 0.08, `adversarial` 0.15). For each settlement day the generator draws whether to make a tie. If so, it adds one extra order whose payment makes that day's settlement total equal, to the paisa, the most recent larger settlement from the previous 7 days.
+- **The order is ordinary.** It's booked in the ledger as paid, paid once, and matched in Loop A. Its amount is the exact amount that nets to the gap after the fee and GST for its payment method (`concord.fees.amount_for_net`). It takes the next receipt and ledger numbers after the `n_orders` regular orders.
+- **No tie in some cases.** None is made when the gap is under ₹10 or over the largest order amount, or when no order day settles on that day. None is made when the order day is after the snapshot day, so a later snapshot still only adds to an earlier one.
+- **Draws are scoped to `tie:<day>`**, so the knob doesn't shift any other draw.
+- **What else moves.** Generator version 5. The fixtures and the CI baseline are regenerated: realistic's match rate moved from 96.12% to 96.13%. `settlement_days` must now be at least 1: the generator settles a day's payments at mid-day, so T+0 had always settled evening payments before they existed, tie orders or not.
+
+**Alternatives.**
+- **Fixed-price days.** Making two whole days identical would need every order and every refund on both to line up, which almost never happens.
+- **Changing an existing order's amount.** That rewrites records already drafted, and it's harder to keep a later snapshot additive.
+- **A Razorpay adjustment row sized to close the gap.** The gap is often thousands of rupees, far bigger than any real fee correction, and the row would add a Loop A exception.
+
+**Consequences.**
+- **Ties now appear.** On the held-out report (seeds 100–119, 2,000 orders), the eval finds ambiguous credits on every preset except `easy`. It counts 47 unsafe accepts: 2 on `realistic`, 10 on `hard` and 35 on `adversarial`. It counts 113 justified abstentions: 17 on `hard` and 96 on `adversarial`. The matcher's pick was right in all 47, and Loop B still makes no wrong accept.
+- **The 47 accepts aren't ties the matcher missed.** In each, the matcher sees one fitting set because it trusts evidence the eval doesn't count as identity:
+  - **25 rest on the credit's own UTR, one character off** (`utr_edit1`, `subset_utr_edit1_anchor`). The near-miss UTR picks the settlement.
+  - **The other 22** rest on an exact-UTR anchor plus a subset (7) or on amount and date alone (15). In all 22, another credit had already been given an alternative settlement, on similar evidence. In 9 of them a further alternative was also beyond the matcher's 10-day look-back (the eval looks back 14 days).
+  So ADR-017's abstain-on-ties holds for the candidates the matcher considers. The open question is how much a one-edit UTR, or a settlement already given to another credit, should narrow them. That's a matcher decision for later. This change leaves the matcher alone, so the metric reports what the Phase 3 matcher does.
+- Each tie adds one order, so a `tie_rate` dataset has slightly more than `n_orders` orders.
