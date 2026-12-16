@@ -25,7 +25,8 @@ class OllamaProvider:
 
     @property
     def settings(self) -> dict[str, object]:
-        return {"num_ctx": self.num_ctx}
+        # The host too: the same model tag on two servers may be two different models.
+        return {"num_ctx": self.num_ctx, "host": self.host.rstrip("/")}
 
     def _post(self, path: str, body: dict[str, object], timeout: float) -> dict[str, object]:
         request = urllib.request.Request(
@@ -37,7 +38,10 @@ class OllamaProvider:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 data = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:300]
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:300]
+            except (http.client.HTTPException, OSError):
+                detail = "(the error body was cut off)"
             raise LLMUnavailableError(f"ollama returned HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             raise LLMUnavailableError(f"ollama at {self.host} is not answering: {exc}") from exc

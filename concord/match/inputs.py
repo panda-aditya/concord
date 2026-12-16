@@ -36,6 +36,11 @@ class ReconInputs:
     conflicts: frozenset[RecordRef] = frozenset()
     """Records whose id appeared more than once with different content. Ingest kept the first
     copy, but which copy is right is unknown, so the matcher never auto-matches them."""
+    ledger_variants: tuple[LedgerEntry, ...] = ()
+    """The dropped copies of conflicting ledger entries. Never matched; the agent counts them
+    as rivals, since any copy might be the true one."""
+    txn_variants: tuple[RazorpayTxn, ...] = ()
+    """The dropped copies of conflicting recon rows, likewise."""
     conflict_settlements: frozenset[str] = frozenset()
     """Settlement ids named by any copy of a conflicting recon row, including copies ingest
     dropped: a settlement the dropped copy belonged to is missing a row, so its total may be
@@ -110,11 +115,16 @@ class ReconInputs:
                 h.update(canonical.encode("utf-8"))
                 h.update(b"\n")
             h.update(b"\x1e")
-        extra = {
+        extra: dict[str, object] = {
             "conflicts": sorted([r.kind.value, r.id] for r in self.conflicts),
             "conflict_settlements": sorted(self.conflict_settlements),
             "issues": list(self.issues),
         }
+        if self.ledger_variants or self.txn_variants:
+            extra["variants"] = [
+                *(r.model_dump(mode="json") for r in self.ledger_variants),
+                *(r.model_dump(mode="json") for r in self.txn_variants),
+            ]
         h.update(json.dumps(extra, sort_keys=True, separators=(",", ":")).encode("utf-8"))
         return h.hexdigest()
 
@@ -175,6 +185,8 @@ def inputs_from_texts(ledger_csv: str, recon_json: str, bank_csv: str) -> ReconI
         bank=tuple(bank.records),
         issues=tuple(issues),
         conflicts=conflicts,
+        ledger_variants=tuple(ledger.variants),
+        txn_variants=tuple(recon.variants),
         conflict_settlements=_settlements_named(
             recon_json, {d.kept_id for d in recon.duplicates if not d.identical}
         ),

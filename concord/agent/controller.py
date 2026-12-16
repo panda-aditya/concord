@@ -239,9 +239,10 @@ def _with_note(cluster: _Cluster, note: str) -> str:
 
 def _outside_cluster(proposal: MatchProposal, cluster: _Cluster, residue: Residue) -> list[str]:
     """Members of `proposal` that don't belong to this case. A Loop A proposal may only use the
-    cluster's records and its candidates' records; a Loop B one must be in the cluster's loop
-    and include one of its records. So a decision on one case can't accept another case's
-    pairing, or override the model's veto on it."""
+    cluster's records and its candidates' records; a Loop B one only the cluster's records (the
+    credit and the settlements the matcher found could fit it). So a decision on one case
+    can't accept another case's pairing, override the model's veto on it, or show a reviewer
+    a settlement the matcher ruled out."""
     if proposal.loop is not cluster.loop:
         return [f"loop {proposal.loop.value} proposal for a loop {cluster.loop.value} case"]
     if proposal.loop is Loop.A:
@@ -249,9 +250,7 @@ def _outside_cluster(proposal: MatchProposal, cluster: _Cluster, residue: Residu
         for c in residue.candidates_near(cluster.records):
             allowed.update(c.members)
         return sorted(r.id for r in proposal.members if r not in allowed)
-    if not set(proposal.members) & set(cluster.records):
-        return sorted(r.id for r in proposal.members)
-    return []
+    return sorted(r.id for r in proposal.members if r not in set(cluster.records))
 
 
 def _compact(value: JsonValue) -> str:
@@ -387,11 +386,14 @@ class Controller:
 
         while turns < self.policy.max_turns:
             turns += 1
+            spent_at_turn = self.budget.spent
             try:
                 answer = ask_structured(
                     client, messages, AgentReply, self.policy.max_reply_tokens, self.budget
                 )
             except BudgetExhaustedError:
+                if self.budget.spent == spent_at_turn:
+                    turns -= 1  # no request went out this turn
                 self.budget_exhausted += 1
                 note = "the agent's request budget for this run was used up"
                 return made(ExceptionStatus.UNRESOLVED, _with_note(cluster, note), note=note), None
@@ -568,6 +570,10 @@ class Controller:
         for cluster, decision in last:
             if decision.status is ExceptionStatus.AUTO_RESOLVED:
                 continue
+            if not self.available and not decision.asked_model:
+                # The model went down during the run: every case it didn't see is marked, not
+                # only those that came after the failure, so the marking doesn't depend on order.
+                decision = decision.model_copy(update={"note": "agent unavailable"})
             for ref in cluster.records:
                 by_record[ref] = decision
         exceptions: list[ReconException] = []

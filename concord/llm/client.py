@@ -76,10 +76,8 @@ class Provider(Protocol):
     @property
     def model(self) -> str: ...
 
-    @property
-    def settings(self) -> dict[str, object]:
-        """Inference settings that can change a reply (part of the cache key)."""
-        ...
+    # Optionally, a `settings` property: inference settings that can change a reply (part of
+    # the cache key). Providers without one are keyed with no settings.
 
     def complete(self, request: LLMRequest) -> str:
         """The model's raw reply text. Raises `LLMUnavailableError` if it can't answer."""
@@ -148,7 +146,8 @@ class LLMClient:
         return f"{self.provider.name}:{self.provider.model}"
 
     def complete(self, request: LLMRequest) -> str:
-        key = request.key(self.provider.name, self.provider.model, self.provider.settings)
+        settings: dict[str, object] = getattr(self.provider, "settings", {})
+        key = request.key(self.provider.name, self.provider.model, settings)
         if self.cache is not None:
             hit = self.cache.get(key)
             if hit is not None:

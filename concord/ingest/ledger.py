@@ -98,6 +98,7 @@ def _dedupe(
     seen: dict[str, tuple[int, LedgerEntry]] = {}
     kept: list[LedgerEntry] = []
     duplicates: list[Duplicate] = []
+    variants: list[LedgerEntry] = []
     for index, entry in entries:
         found = seen.get(entry.id)
         if found is None:
@@ -117,7 +118,8 @@ def _dedupe(
         )
         if not identical:
             issues.append(f"ledger id {entry.id} appears twice with different contents")
-    return IngestResult(records=kept, duplicates=duplicates, issues=issues)
+            variants.append(entry)
+    return IngestResult(records=kept, duplicates=duplicates, issues=issues, variants=variants)
 
 
 def parse_ledger_csv(text: str) -> IngestResult[LedgerEntry]:

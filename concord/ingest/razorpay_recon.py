@@ -162,6 +162,7 @@ def parse_recon_items(items: Iterable[JsonValue]) -> IngestResult[RazorpayTxn]:
     kept: list[RazorpayTxn] = []
     seen: dict[str, tuple[int, RazorpayTxn]] = {}
     duplicates: list[Duplicate] = []
+    variants: list[RazorpayTxn] = []
     issues: list[str] = []
     for index, item in enumerate(items):
         if not isinstance(item, dict):
@@ -190,7 +191,8 @@ def parse_recon_items(items: Iterable[JsonValue]) -> IngestResult[RazorpayTxn]:
         )
         if not identical:
             issues.append(f"recon entity {txn.entity_id} appears twice with different contents")
-    return IngestResult(records=kept, duplicates=duplicates, issues=issues)
+            variants.append(txn)
+    return IngestResult(records=kept, duplicates=duplicates, issues=issues, variants=variants)
 
 
 def parse_recon_json(text: str) -> IngestResult[RazorpayTxn]:
