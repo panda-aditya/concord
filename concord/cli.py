@@ -6,7 +6,15 @@ from pathlib import Path
 
 from concord import __version__
 from concord.agent import AgentPolicy, AgentRun, run_agent
-from concord.audit import INPUT_FILES, AgentSettings, record_review, record_run, replay, verify_run
+from concord.audit import (
+    INPUT_FILES,
+    NO_MODEL,
+    AgentSettings,
+    record_review,
+    record_run,
+    replay,
+    verify_run,
+)
 from concord.eval import baseline as ci_baseline
 from concord.eval.report import Report, report_id_for, write_report
 from concord.eval.runner import AgentSetup, DatasetRun, machine, run_all, versions
@@ -127,7 +135,9 @@ def _match(args: argparse.Namespace) -> int:
     dataset_files = [directory.joinpath(name) for name in DATASET_FILES]
     if any(_same_file(out, f) for out in outputs for f in dataset_files):
         raise SystemExit("--db and --json must not overwrite the dataset's files")
-    texts = {name: directory.joinpath(name).read_text(encoding="utf-8") for name in INPUT_FILES}
+    # Bytes decoded as they are (no newline translation), so the hashes in the audit log are
+    # the files' own SHA-256 and the stored copies reproduce them exactly.
+    texts = {name: directory.joinpath(name).read_bytes().decode("utf-8") for name in INPUT_FILES}
     inputs = inputs_from_texts(*(texts[name] for name in INPUT_FILES))
     for issue in inputs.issues:
         print(f"ingest: {issue}")
@@ -146,6 +156,8 @@ def _match(args: argparse.Namespace) -> int:
             settings = AgentSettings(
                 provider.name, provider.model, getattr(provider, "settings", {}), policy
             )
+        else:
+            settings = AgentSettings(NO_MODEL, "", {}, policy)
         result = agent_run.result
         usage = agent_run.llm
         agent_line = (
@@ -191,16 +203,19 @@ def _match(args: argparse.Namespace) -> int:
             f"(ceiling {format_bps(s.ceiling_bps)}), {len(s.wrong_matches)} wrong"
         )
     if args.db is not None:
-        record_run(
-            SqliteStore(args.db),
-            texts,
-            config,
-            matched,
-            agent_run,
-            settings,
-            client.transcript if client is not None else (),
-            label=directory.name,
-        )
+        try:
+            record_run(
+                SqliteStore(args.db),
+                texts,
+                config,
+                matched,
+                agent_run,
+                settings,
+                client.transcript if client is not None else (),
+                label=directory.name,
+            )
+        except ValueError as exc:
+            raise SystemExit(f"not saved: {exc}") from exc
         print(f"saved to {Path(args.db).as_posix()} with its audit log")
     if args.json is not None:
         Path(args.json).write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
@@ -211,7 +226,7 @@ def _match(args: argparse.Namespace) -> int:
 def _replay(args: argparse.Namespace) -> int:
     store = SqliteStore(args.db)
     report = verify_run(store, args.run_id) if args.verify_only else replay(store, args.run_id)
-    what = "chain" if args.verify_only else "replay"
+    what = "log" if args.verify_only else "replay"
     if report.ok:
         detail = "" if args.verify_only else f", {report.compared} rebuilt and byte-identical"
         print(f"{report.run_id}: {what} ok ({report.events} events{detail})")

@@ -7,16 +7,16 @@ removing, inserting or reordering any event breaks every hash from that point on
 """
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import JsonValue
 
 from concord.models import Actor, AuditEvent
-from concord.store.sqlite import canonical_json
+from concord.store.sqlite import GENESIS, canonical_json
 
-GENESIS = "0" * 64
+__all__ = ["GENESIS", "Entry", "chain", "event_hash", "structure", "verify"]
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,11 @@ def chain(
     run_id: str, entries: Sequence[Entry], ts: datetime, after: AuditEvent | None = None
 ) -> list[AuditEvent]:
     """Chain `entries` onto the end of a run's log (`after` is its last event, None for a new
-    run). Every event gets the same time `ts`: the moment they were recorded."""
+    run). Every event gets the same time `ts`: the moment they were recorded, kept in UTC (the
+    form it is stored and read back in, so the hash stays the same)."""
+    if ts.tzinfo is None:
+        raise ValueError("audit timestamps need a time zone")
+    ts = ts.astimezone(UTC)
     events: list[AuditEvent] = []
     prev = after.hash if after is not None else GENESIS
     seq = after.seq + 1 if after is not None else 0
@@ -96,4 +100,28 @@ def verify(events: Sequence[AuditEvent]) -> list[str]:
         if digest != event.hash:
             problems.append(f"{where}: content doesn't match its hash (changed after recording)")
         prev = event.hash
+    return problems
+
+
+def structure(events: Sequence[AuditEvent], exception_ids: Collection[str]) -> list[str]:
+    """Problems with the shape of a run's log, which the chain alone can't show: it starts with
+    `run_started`, has exactly one `run_finished`, and after that only human review decisions
+    on exceptions the run raised (`exception_ids`). A log cut short before `run_finished`, or
+    with anything but reviews appended after it, fails here."""
+    if not events:
+        return ["the log is empty"]
+    problems: list[str] = []
+    if events[0].action != "run_started":
+        problems.append("the log doesn't start with run_started")
+    ends = [i for i, e in enumerate(events) if e.action == "run_finished"]
+    if not ends:
+        return [*problems, "the log has no run_finished event (cut short?)"]
+    if len(ends) > 1:
+        problems.append(f"the log has {len(ends)} run_finished events")
+    for event in events[ends[0] + 1 :]:
+        where = f"event {event.seq} ({event.action})"
+        if (event.actor, event.action) != (Actor.HUMAN, "review_decision"):
+            problems.append(f"{where}: only review decisions may follow run_finished")
+        elif event.payload.get("exception_id") not in exception_ids:
+            problems.append(f"{where}: reviews an exception the run didn't raise")
     return problems

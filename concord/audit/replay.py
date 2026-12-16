@@ -23,13 +23,22 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from concord.agent import AgentPolicy, run_agent
-from concord.audit.chain import verify
-from concord.audit.record import INPUT_FILES, AgentSettings, run_entries, sha256_text
+from concord.audit.chain import structure, verify
+from concord.audit.record import (
+    INPUT_FILES,
+    NO_MODEL,
+    AgentSettings,
+    first_difference,
+    result_sha256,
+    run_entries,
+    sha256_text,
+)
 from concord.llm import Exchange, LLMClient, LLMRequest, LLMUnavailableError
 from concord.match import inputs_from_texts, run_matcher
 from concord.match.config import MatchConfig
+from concord.match.pipeline import MatchResult
 from concord.models import AuditEvent
-from concord.store.sqlite import SqliteStore, canonical_json
+from concord.store.sqlite import CorruptEventError, SqliteStore
 
 
 @dataclass
@@ -51,7 +60,9 @@ class LoggedReplies:
             raise LLMUnavailableError(f"request {key[:12]} is not in the audit log")
         exchange = queue.popleft()
         if exchange.reply is None:
-            raise LLMUnavailableError(exchange.error or "the logged request failed")
+            raise LLMUnavailableError(
+                exchange.error if exchange.error is not None else "the logged request failed"
+            )
         return exchange.reply
 
 
@@ -72,28 +83,42 @@ def _report(
     return ReplayReport(run_id, not problems, tuple(problems), len(events), compared)
 
 
+def _check(store: SqliteStore, run_id: str) -> tuple[list[AuditEvent], list[str]]:
+    """A run's events and the problems found without rerunning it: rows that can't be read,
+    the hash chain, the log's shape, and the stored result against `run_finished`'s hash."""
+    try:
+        events = store.events(run_id)
+    except CorruptEventError as exc:
+        return [], [str(exc)]
+    if not events:
+        return [], [f"run {run_id} has no audit log"]
+    problems = verify(events)
+    try:
+        stored = store.result_json(run_id)
+    except KeyError:
+        return events, [*problems, f"run {run_id} has no stored result"]
+    result = MatchResult.model_validate_json(stored)
+    problems += structure(events, {x.id for x in result.exceptions})
+    finished = [e for e in events if e.action == "run_finished"]
+    if finished and finished[0].payload.get("result_sha256") != result_sha256(result):
+        problems.append("the stored result doesn't match the hash in run_finished")
+    return events, problems
+
+
 def verify_run(store: SqliteStore, run_id: str) -> ReplayReport:
-    """Check a run's hash chain only."""
-    events = store.events(run_id)
-    problems = verify(events) if events else [f"run {run_id} has no audit log"]
+    """Check a run's log without rerunning it: the hash chain, the log's shape, and that the
+    stored result is the one `run_finished` names."""
+    events, problems = _check(store, run_id)
     return _report(run_id, events, problems)
 
 
 def replay(store: SqliteStore, run_id: str) -> ReplayReport:
-    events = store.events(run_id)
-    if not events:
-        return _report(run_id, events, [f"run {run_id} has no audit log"])
-    problems = verify(events)
+    events, problems = _check(store, run_id)
     if problems:
         return _report(run_id, events, problems)
-    started = events[0]
-    if started.action != "run_started":
-        return _report(run_id, events, ["the log doesn't start with run_started"])
-    ends = [i for i, e in enumerate(events) if e.action == "run_finished"]
-    if not ends:
-        return _report(run_id, events, ["the log has no run_finished event"])
-    logged = events[: ends[0] + 1]
-    payload = started.payload
+    end = next(i for i, e in enumerate(events) if e.action == "run_finished")
+    logged = events[: end + 1]
+    payload = events[0].payload
 
     try:
         texts = _inputs(store, payload)
@@ -109,7 +134,11 @@ def replay(store: SqliteStore, run_id: str) -> ReplayReport:
     agent = None
     setup = None
     transcript: list[Exchange] = []
-    if isinstance(agent_payload, dict):
+    if isinstance(agent_payload, dict) and agent_payload.get("provider") == NO_MODEL:
+        policy = AgentPolicy.model_validate(agent_payload["policy"])
+        agent = run_agent(recon, matched, None, config, policy)
+        setup = AgentSettings(NO_MODEL, "", {}, policy)
+    elif isinstance(agent_payload, dict):
         settings = agent_payload.get("settings")
         policy = AgentPolicy.model_validate(agent_payload["policy"])
         answers: dict[str, deque[Exchange]] = defaultdict(deque)
@@ -146,17 +175,9 @@ def replay(store: SqliteStore, run_id: str) -> ReplayReport:
             f"{final.code_version}"
         )
     rebuilt = run_entries(texts, config, matched, agent, setup, transcript)
-    for i, (want, got) in enumerate(zip(logged, rebuilt, strict=False)):
-        if (want.actor, want.action) != (got.actor, got.action) or canonical_json(
-            want.payload
-        ) != canonical_json(got.payload):
-            problems.append(
-                f"event {i} differs: logged {want.actor.value} {want.action}, "
-                f"replay produced {got.actor.value} {got.action}"
-            )
-            break
-    if len(rebuilt) != len(logged):
-        problems.append(f"the log has {len(logged)} run events, replay produced {len(rebuilt)}")
+    difference = first_difference(logged, rebuilt)
+    if difference is not None:
+        problems.append(difference)
     try:
         stored = store.result_json(run_id)
     except KeyError:

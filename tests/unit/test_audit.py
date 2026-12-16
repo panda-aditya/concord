@@ -4,7 +4,9 @@ import hashlib
 import itertools
 import json
 import sqlite3
-from datetime import UTC, datetime
+import threading
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,7 @@ from hypothesis import strategies as st
 from concord.agent import AgentPolicy, run_agent
 from concord.audit import (
     INPUT_FILES,
+    NO_MODEL,
     AgentSettings,
     Entry,
     chain,
@@ -25,7 +28,7 @@ from concord.audit import (
     verify_run,
 )
 from concord.cli import main
-from concord.llm import LLMClient, LLMRequest
+from concord.llm import LLMClient, LLMRequest, LLMUnavailableError
 from concord.llm.testing import DownProvider, ScriptedProvider
 from concord.match import MatchConfig, inputs_from_texts, run_matcher
 from concord.models import Actor, AuditEvent
@@ -44,6 +47,19 @@ def _texts(directory: Path = FIXTURE) -> dict[str, str]:
 
 def _entries(n: int) -> list[Entry]:
     return [Entry(Actor.SYSTEM, "step", {"i": i, "amount": 100 * i}) for i in range(n)]
+
+
+def _append(store: SqliteStore, events: list[AuditEvent]) -> None:
+    store.append_events(events[0].run_id, lambda _last: events)
+
+
+def _raw(path: Path, sql: str, *params: object) -> None:
+    """Write to the store file directly, going around the store and its triggers, as someone
+    with write access to the file could."""
+    with sqlite3.connect(path) as db:
+        for trigger in ("no_update", "no_delete", "append_only"):
+            db.execute(f"DROP TRIGGER IF EXISTS audit_events_{trigger}")
+        db.execute(sql, params)
 
 
 # -- the chain -----------------------------------------------------------------------------
@@ -111,7 +127,7 @@ def test_removing_inserting_or_reordering_events_is_detected() -> None:
 def test_the_store_is_append_only(tmp_path: Path) -> None:
     store = SqliteStore(tmp_path / "runs.db")
     events = chain("run_x", _entries(3), WHEN)
-    store.append_events(events)
+    _append(store, events)
     assert verify(store.events("run_x")) == []
     with sqlite3.connect(tmp_path / "runs.db") as db:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
@@ -120,12 +136,44 @@ def test_the_store_is_append_only(tmp_path: Path) -> None:
             db.execute("DELETE FROM audit_events WHERE seq = 2")
     # A chain only grows at its end.
     with pytest.raises(ValueError, match="doesn't follow"):
-        store.append_events(events[1:2])
+        _append(store, events[1:2])
     stray = chain("run_x", _entries(1), WHEN, after=events[0])
     with pytest.raises(ValueError, match="doesn't follow"):
-        store.append_events(stray)
-    store.append_events(chain("run_x", _entries(1), WHEN, after=events[-1]))
+        _append(store, stray)
+    store.append_events("run_x", lambda last: chain("run_x", _entries(1), WHEN, after=last))
     assert len(store.events("run_x")) == 4
+
+
+def test_the_table_refuses_writes_that_go_around_the_store(tmp_path: Path) -> None:
+    path = tmp_path / "runs.db"
+    store = SqliteStore(path)
+    events = chain("run_x", _entries(3), WHEN)
+    _append(store, events)
+    last = events[-1]
+    row = (
+        "run_x",
+        last.seq,
+        last.ts.isoformat(),
+        "system",
+        "step",
+        "{}",
+        last.prev_hash,
+        last.hash,
+    )
+    with sqlite3.connect(path) as db:
+        # REPLACE deletes the conflicting row without firing the delete trigger.
+        with pytest.raises(sqlite3.IntegrityError, match="only be added at the end"):
+            db.execute("INSERT OR REPLACE INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)
+        gap = ("run_x", 5, *row[2:6], last.hash, "f" * 64)
+        with pytest.raises(sqlite3.IntegrityError, match="only be added at the end"):
+            db.execute("INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)", gap)
+        wrong_prev = ("run_x", 3, *row[2:6], "e" * 64, "f" * 64)
+        with pytest.raises(sqlite3.IntegrityError, match="only be added at the end"):
+            db.execute("INSERT INTO audit_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)", wrong_prev)
+    # A fractional sequence number would sort in place and read back as an integer.
+    with pytest.raises(sqlite3.Error):
+        _raw(path, "UPDATE audit_events SET seq = 1.5 WHERE seq = 1")
+    assert verify_run(store, "run_x").events == 3
 
 
 def test_a_version_1_store_is_upgraded(tmp_path: Path) -> None:
@@ -139,11 +187,22 @@ def test_a_version_1_store_is_upgraded(tmp_path: Path) -> None:
             "inputs_fingerprint TEXT NOT NULL, label TEXT NOT NULL, result_json TEXT NOT NULL);"
         )
     store = SqliteStore(path)
-    store.append_events(chain("run_x", _entries(1), WHEN))
+    _append(store, chain("run_x", _entries(1), WHEN))
     assert store.put_blob(b"abc") == store.put_blob(b"abc")
     with sqlite3.connect(path) as db:
         (version,) = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     assert version == "2"
+
+
+def test_a_schema_version_in_another_form_is_refused_not_looped_on(tmp_path: Path) -> None:
+    path = tmp_path / "odd.db"
+    with sqlite3.connect(path) as db:
+        db.executescript(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            "INSERT INTO meta VALUES ('schema_version', '01');"
+        )
+    with pytest.raises(ValueError, match="schema version 01"):
+        SqliteStore(path)
 
 
 def test_a_blob_that_was_changed_is_refused(tmp_path: Path) -> None:
@@ -303,3 +362,182 @@ def test_cli_match_replay_verify_and_tamper(tmp_path: Path) -> None:
         )
     assert main(["verify", run_id, "--db", str(db)]) == 1
     assert main(["replay", run_id, "--db", str(db)]) == 1
+
+
+# -- review findings -----------------------------------------------------------------------
+
+
+def test_events_after_run_finished_must_be_reviews(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    run_id = _record_matcher_run(store)
+    accepted = next(e for e in store.events(run_id) if e.action == "match_accepted")
+    extra = Entry(Actor.STAGE, "match_accepted", accepted.payload)
+    store.append_events(run_id, lambda last: chain(run_id, [extra], WHEN, after=last))
+    for report in (verify_run(store, run_id), replay(store, run_id)):
+        assert not report.ok
+        assert any("only review decisions may follow" in p for p in report.problems)
+
+
+def test_a_review_of_an_exception_the_run_did_not_raise_is_flagged(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    run_id = _record_matcher_run(store)
+    review = Entry(Actor.HUMAN, "review_decision", {"exception_id": "x_nope", "decision": "accept"})
+    store.append_events(run_id, lambda last: chain(run_id, [review], WHEN, after=last))
+    assert any("didn't raise" in p for p in verify_run(store, run_id).problems)
+
+
+def test_a_log_cut_short_fails_verification(tmp_path: Path) -> None:
+    path = tmp_path / "runs.db"
+    store = SqliteStore(path)
+    run_id = _record_matcher_run(store)
+    last = store.events(run_id)[-1]
+    _raw(path, "DELETE FROM audit_events WHERE run_id = ? AND seq = ?", run_id, last.seq)
+    report = verify_run(store, run_id)
+    assert not report.ok
+    assert any("no run_finished" in p for p in report.problems)
+
+
+def test_verify_checks_the_stored_result_against_run_finished(tmp_path: Path) -> None:
+    path = tmp_path / "runs.db"
+    store = SqliteStore(path)
+    run_id = _record_matcher_run(store)
+    stored = store.result_json(run_id)
+    _raw(
+        path, "UPDATE runs SET result_json = ? WHERE run_id = ?", stored.replace("S1", "S2"), run_id
+    )
+    assert any("run_finished" in p for p in verify_run(store, run_id).problems)
+
+
+def test_a_corrupt_row_is_reported_not_raised(tmp_path: Path) -> None:
+    path = tmp_path / "runs.db"
+    store = SqliteStore(path)
+    run_id = _record_matcher_run(store)
+    _raw(path, "UPDATE audit_events SET ts = 'invalid' WHERE run_id = ? AND seq = 2", run_id)
+    for report in (verify_run(store, run_id), replay(store, run_id)):
+        assert not report.ok
+        assert any("event 2" in p and "can't be read" in p for p in report.problems)
+    _raw(path, "UPDATE audit_events SET actor = 'robot' WHERE run_id = ? AND seq = 3", run_id)
+    assert not verify_run(store, run_id).ok
+
+
+def test_rerecording_the_same_run_from_reformatted_inputs_is_refused(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    _record_matcher_run(store)
+    texts = _texts()
+    texts["recon.json"] = json.dumps(json.loads(texts["recon.json"]), indent=4)
+    config = MatchConfig()
+    matched = run_matcher(inputs_from_texts(*(texts[n] for n in INPUT_FILES)), config)
+    with pytest.raises(ValueError, match="different audit log"):
+        record_run(store, texts, config, matched, now=WHEN)
+
+
+def test_a_failed_recording_leaves_no_result_behind(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    texts = _texts()
+    matched = run_matcher(inputs_from_texts(*(texts[n] for n in INPUT_FILES)), MatchConfig())
+
+    def broken(_last: AuditEvent | None) -> list[AuditEvent]:
+        raise RuntimeError("crashed while building the log")
+
+    with pytest.raises(RuntimeError):
+        store.record(matched, "", broken)
+    with pytest.raises(KeyError):
+        store.load_run(matched.run_id)
+
+
+def test_simultaneous_reviews_both_land(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    run_id = _record_matcher_run(store)
+    ids = [x.id for x in store.load_run(run_id).exceptions[:2]]
+    start = threading.Barrier(len(ids))
+    errors: list[BaseException] = []
+
+    def review(exception_id: str) -> None:
+        start.wait()
+        try:
+            record_review(SqliteStore(tmp_path / "runs.db"), run_id, exception_id, "accept", "adi")
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=review, args=(i,)) for i in ids]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    reviews = [e for e in store.events(run_id) if e.action == "review_decision"]
+    assert sorted(str(e.payload["exception_id"]) for e in reviews) == sorted(ids)
+    assert verify_run(store, run_id).ok
+
+
+def test_a_review_stamped_in_another_time_zone_verifies(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    run_id = _record_matcher_run(store)
+    exception_id = store.load_run(run_id).exceptions[0].id
+    ist = timezone(timedelta(hours=5, minutes=30))
+    record_review(store, run_id, exception_id, "reject", "adi", now=WHEN.astimezone(ist))
+    assert verify_run(store, run_id).ok
+
+
+@dataclass
+class _SilentOutage:
+    """A provider that fails with an empty message."""
+
+    name: str = "silent"
+    model: str = "silent"
+
+    @property
+    def settings(self) -> dict[str, object]:
+        return {}
+
+    def complete(self, request: LLMRequest) -> str:
+        raise LLMUnavailableError()
+
+
+def test_an_outage_with_an_empty_message_replays(
+    tmp_path: Path, hard_texts: dict[str, str]
+) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    run_id = _record_agent_run(store, hard_texts, LLMClient(_SilentOutage()))
+    (exchange,) = [e for e in store.events(run_id) if e.action == "llm_exchange"]
+    assert exchange.payload["error"] == ""
+    report = replay(store, run_id)
+    assert report.ok, report.problems
+
+
+def test_an_agent_run_without_a_model_replays_as_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "runs.db"
+    monkeypatch.setenv("CONCORD_LLM_PROVIDER", "none")
+    assert main(["match", str(FIXTURE), "--db", str(db), "--agent"]) == 0
+    store = SqliteStore(db)
+    (run_id,) = store.audited_runs()
+    started = store.events(run_id)[0]
+    agent = started.payload["agent"]
+    assert isinstance(agent, dict)
+    assert agent["provider"] == NO_MODEL
+    assert store.load_run(run_id).base_run_id is not None, "the agent's run, not the matcher's"
+    report = replay(store, run_id)
+    assert report.ok, report.problems
+
+
+def test_input_hashes_are_the_files_own(tmp_path: Path) -> None:
+    dataset = tmp_path / "crlf"
+    dataset.mkdir()
+    for name in ("ledger.csv", "recon.json", "bank.csv"):
+        data = FIXTURE.joinpath(name).read_bytes()
+        if name == "ledger.csv":
+            data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        dataset.joinpath(name).write_bytes(data)
+    db = tmp_path / "runs.db"
+    assert main(["match", str(dataset), "--db", str(db)]) == 0
+    store = SqliteStore(db)
+    (run_id,) = store.audited_runs()
+    inputs = store.events(run_id)[0].payload["inputs"]
+    assert isinstance(inputs, dict)
+    for name in INPUT_FILES:
+        on_disk = hashlib.sha256(dataset.joinpath(name).read_bytes()).hexdigest()
+        assert inputs[name] == on_disk
+        assert store.get_blob(on_disk) == dataset.joinpath(name).read_bytes()
+    assert replay(store, run_id).ok

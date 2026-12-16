@@ -33,17 +33,22 @@ from concord.audit.chain import Entry, chain
 from concord.llm import Exchange
 from concord.match.config import MatchConfig
 from concord.match.pipeline import MatchResult
-from concord.models import Actor
-from concord.store.sqlite import SqliteStore
+from concord.models import Actor, AuditEvent
+from concord.store.sqlite import SqliteStore, canonical_json
 
 INPUT_FILES = ("ledger.csv", "recon.json", "bank.csv")
 """The dataset files a run reads, in the order `inputs_from_texts` takes them."""
 
 
+NO_MODEL = "none"
+"""The provider name recorded when the agent ran without a model (triage only)."""
+
+
 @dataclass(frozen=True)
 class AgentSettings:
     """How the agent was configured, as replay needs it: the provider's name, model and
-    settings (they key the model's replies) and the policy."""
+    settings (they key the model's replies) and the policy. A provider of `NO_MODEL` means the
+    agent ran without a model: every case went to review."""
 
     provider: str
     model: str
@@ -73,6 +78,22 @@ def sha256_text(text: str) -> str:
 
 def result_sha256(result: MatchResult) -> str:
     return sha256_text(result.model_dump_json())
+
+
+def first_difference(logged: Sequence[AuditEvent], rebuilt: Sequence[Entry]) -> str | None:
+    """Where a run's logged events and a rebuilt list of them first differ (actor, action and
+    canonical payload; timestamps aren't compared), or None if they are the same."""
+    for i, (want, got) in enumerate(zip(logged, rebuilt, strict=False)):
+        if (want.actor, want.action) != (got.actor, got.action) or canonical_json(
+            want.payload
+        ) != canonical_json(got.payload):
+            return (
+                f"event {i} differs: logged {want.actor.value} {want.action}, "
+                f"rebuilt {got.actor.value} {got.action}"
+            )
+    if len(logged) != len(rebuilt):
+        return f"the log has {len(logged)} run events, the rebuilt run has {len(rebuilt)}"
+    return None
 
 
 def run_entries(
@@ -153,16 +174,27 @@ def record_run(
     label: str = "",
     now: datetime | None = None,
 ) -> MatchResult:
-    """Store the run's inputs, its result and its audit log. Recording the same run twice is
-    a no-op (its result and log are already there); returns the final result."""
+    """Store the run's inputs, its result and its audit log; the result and the log are
+    written together. Recording the same run again is a no-op. Raises ValueError if the run is
+    already recorded with a different log: the same result from inputs that differ only in
+    form (a reformatted file parses to the same records), or from another agent setup."""
     final = agent.result if agent is not None else matched
     for name in INPUT_FILES:
         store.put_blob(texts[name].encode("utf-8"))
-    store.save_run(final, label=label)
-    if store.events(final.run_id):
-        return final
     entries = run_entries(texts, config, matched, agent, setup, transcript)
-    store.append_events(chain(final.run_id, entries, now or datetime.now(UTC)))
+    ts = now or datetime.now(UTC)
+    existing = store.record(final, label, lambda _last: chain(final.run_id, entries, ts))
+    if existing:
+        end = next(
+            (i for i, e in enumerate(existing) if e.action == "run_finished"), len(existing) - 1
+        )
+        run_part = existing[: end + 1]
+        difference = first_difference(run_part, entries)
+        if difference is not None:
+            raise ValueError(
+                f"run {final.run_id} is already recorded with a different audit log "
+                f"({difference}); its inputs or agent setup differ from this recording's"
+            )
     return final
 
 
@@ -178,9 +210,6 @@ def record_review(
     """Append a human review decision to a recorded run. Writes an event only: nothing moves."""
     if decision not in ("accept", "reject"):
         raise ValueError("decision must be accept or reject")
-    events = store.events(run_id)
-    if not events:
-        raise KeyError(f"run {run_id} has no audit log")
     result = store.load_run(run_id)
     if exception_id not in {x.id for x in result.exceptions}:
         raise KeyError(f"run {run_id} has no exception {exception_id}")
@@ -189,4 +218,11 @@ def record_review(
         "review_decision",
         {"exception_id": exception_id, "decision": decision, "reviewer": reviewer, "note": note},
     )
-    store.append_events(chain(run_id, [entry], now or datetime.now(UTC), after=events[-1]))
+    ts = now or datetime.now(UTC)
+
+    def build(last: AuditEvent | None) -> list[AuditEvent]:
+        if last is None:
+            raise KeyError(f"run {run_id} has no audit log")
+        return chain(run_id, [entry], ts, after=last)
+
+    store.append_events(run_id, build)
