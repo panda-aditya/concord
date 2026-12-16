@@ -113,9 +113,10 @@ A delta that breaks an identity is either explained by linked records or a propo
 | Category | Loop | Meaning |
 |---|---|---|
 | `orphan_ledger` | A | ledger entry with no payment |
-| `orphan_payment` | A | payment whose order matches no ledger entry |
+| `orphan_payment` | A | payment whose order matches no ledger entry, or a refund whose payment isn't in the export |
 | `partial_payment` | A | payments cover only part of `amount_due` |
 | `partial_refund` | A | refund smaller than the payment, after or before settlement |
+| `overpayment` | A | payments exceed the amount due, with no refund involved |
 | `dispute_hold` | A | funds held by a dispute; later won (released) or lost (debited) |
 | `adjustment` | A/B | Razorpay adjustment row with no ledger counterpart |
 | `duplicate` | any | the same record twice in an export; dedupe, never double-match |
@@ -126,6 +127,7 @@ A delta that breaks an identity is either explained by linked records or a propo
 | `unexplained_deduction` | B | bank credit is short of the settlement total with no record explaining it |
 | `orphan_bank_credit` | B | bank credit that matches no settlement |
 | `unsettled` | B | settlement with no bank credit yet: not processed (`settlement_utr` null), credit still in transit, or rows netting to zero or less |
+| `ambiguous_match` | A | more than one counterpart fits equally well, or two ledger entries name the same order; the matcher abstains rather than guess |
 
 ## Bank statement conventions
 

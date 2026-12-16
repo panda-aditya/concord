@@ -205,3 +205,79 @@ Ambiguity is not a truth property: a batched credit where two subsets of settlem
 **Alternatives.** Per-bank formats (more realism than the matcher needs now; can be added as templates).
 
 **Consequences.** UTR matching has to cope with case, truncation and one UTR standing for several settlements.
+
+---
+
+## ADR-016: Loop A matches whole orders, keyed from strongest to weakest
+
+**Context.** A ledger entry can correspond to several recon rows: split payments, refunds, and dispute holds and releases. The plan lists these under S2 (arithmetic) and S3 (many-to-many). Receipts in the ledger can be mistyped, and many orders share catalogue prices.
+
+**Decision.**
+- Recon rows are first grouped into orders with a union-find: payments by `order_id`, refunds to the payment they refund (falling back to `order_id`), dispute rows to each other by `dispute_id` and to the payment their description names (`pay_…`). A ledger entry matches one whole group, never part of one. Loop A therefore has no subset search and no S3 rules: split payments and refunds are arithmetic over a known group, accepted in S2.
+- Keys, strongest first: the Razorpay order id the ledger recorded; the receipt exactly; normalised (`INV-000123` = `inv000123` = `INV-123`); without its prefix (`000123`); at edit distance 1. An order id is authoritative: an entry that records one never falls back to its receipt, and an order claimed by id is never offered to another entry's receipt.
+- A pair is accepted only if the amounts balance to the paise, the dates fit, and the pairing is unique on both sides. A receipt claim counts against uniqueness even when it doesn't balance, since that entry may be the true owner with a partial payment.
+- Edit-distance-1 receipts are a fallback with extra conditions: the first payment within `fuzzy_receipt_window_days` (3) of the entry, and no other order nearby with the same amount. A shared catalogue price is no evidence. The fallback also applies when a receipt was mistyped into another order's receipt and doesn't balance with it.
+- An exact receipt match is not accepted while an unclaimed order one edit away balances too and was paid at least as close to the entry's date. The receipt itself may be the typo.
+- A receipt with no letters or digits (`---`) gives an empty normalised key and never matches anything, not even exactly: the same punctuation on both sides identifies nothing. Edit-distance matching needs keys of at least 4 characters; one edit on a shorter key is another receipt, not a typo.
+- S1 is an exact key (order id or exact receipt) to a single payment of the same amount; everything else Loop A accepts is S2.
+- In the residue, an order with a refund that doesn't balance is `partial_refund`; without one, a shortfall is `partial_payment` and an excess is `overpayment`. A refund whose payment isn't in the export is `orphan_payment`, and its diagnosis names the missing payment.
+
+**Alternatives.** Amount-only matching across orders (too many equal prices; on `adversarial` it produced false matches between unpaid ledger entries and unbooked payments). Highest key tier wins without checking the other side (a typo into another order's receipt then steals that order). Blocking any exact match with a balancing near neighbour (removed six points of recall on `adversarial` to prevent one error in 200 runs).
+
+**Consequences.** On generated data, Loop A's only remaining failure mode is an unpaid entry and an unbooked payment whose receipts are one edit apart, with an amount distinctive within three days. That's indistinguishable from a typo with the data available. The Phase 3 benchmark (10 seeds × 2,000 orders per preset) has exactly one such case, on `adversarial` seed 3: an unpaid entry with receipt `001392` and an unbooked payment for `INV-001393` at ₹1,999, 22 hours apart. Blocking it would need evidence the data doesn't have, so it stays as known residual risk and the eval lists it under failures. Linking dispute rows by the payment id in their description must be checked against real recon data in Phase 7.
+
+---
+
+## ADR-017: Loop B searches every subset size at once and abstains on ties
+
+**Context.** A bank credit can pay out one settlement or several, its UTR can be missing, garbled or truncated, and a batched credit carries only the first settlement's UTR. The plan requires abstaining when more than one subset fits.
+
+**Decision.**
+- For each credit, one bounded search over settlements in its date window (value date 0 to `bank_max_lag_days` = 10 days after the settlement) finds every set that sums exactly to the credit, of any size. If the credit's UTR names a settlement (exactly, at edit distance 1, or as a truncation of at least 12 characters), that settlement must be in the set. Settlements another credit names by UTR are left out.
+- A credit is matched only if exactly one set fits, the search finished within its caps, and no other credit's candidate sets use any of its settlements. A singleton is S1 (exact UTR) or S2 (garbled UTR, or amount and date only); two or more settlements are S3.
+- A search counts as complete only if nothing was cut off. If the size cap cut off a set that could still reach (or, with slack, stay within) the amount, or the window had too many candidates to search, the search is incomplete. An incomplete search never yields a match, and it claims every settlement it looked at, so no other credit can take them meanwhile. When the search for a short payout is the one that stopped early, the diagnosis says one may still fit rather than that none does.
+- Unprocessed settlements (no UTR) and those netting to zero or less are never candidates. Their UTRs are still indexed: a credit that names one stays unmatched rather than falling back to matching another settlement by amount.
+- In the residue, a credit short of exactly one set of settlements by up to `max_deduction_paise` (₹500) becomes `unexplained_deduction`, with a proposed journal entry (Bank charges Dr) that passes the gate's arithmetic but stays in review. With an anchor, the search still looks for extra settlements within the tolerance, so "₹10 short of one" and "₹20 short of two" is a tie, not a proposal. Without an anchor, the credit must look like a Razorpay payout before a shortfall is proposed: either the narration names Razorpay, or its reference is a real settlement UTR, possibly garbled. Otherwise it's `orphan_bank_credit`. A reference that matches nothing isn't evidence, because IMPS and UPI references from other payers look just like UTRs.
+- A zero-amount credit line is reported as `orphan_bank_credit`, never dropped. A run with a stage switched off says so in the diagnosis instead of blaming a competing credit.
+- Narrations naming Razorpay separate settlement credits from other payers when classifying the residue. They never decide a match.
+
+**Alternatives.** Single-settlement amount matching before the subset search. A test showed this accepts a credit of ₹30,000 against one settlement of ₹30,000 while ₹10,000 + ₹20,000 also fits. A search limited to two or more settlements has the mirror problem.
+
+**Consequences.** Searches are capped (24 candidates, 6 per set, 8 solutions, 200,000 nodes). A capped search is never treated as unique. The eval's unsafe-accept metric (ADR-014) computes ambiguity with its own window, independent of these settings.
+
+---
+
+## ADR-018: The gate recomputes; later passes may accept earlier rules
+
+**Context.** Every accepted match must pass the same gate, for the deterministic stages now and the agent later.
+
+**Decision.**
+- `gate.check(proposal, inputs, consumed, config)` is pure and trusts nothing in the proposal except its member list. It checks that members exist, aren't listed twice and aren't already matched. It checks the loop's shape (one ledger entry and at least one payment; or one bank credit and at least one processed, positive settlement), sign conventions, refunds pointing inside the match, and date windows. It recomputes the delta. A proposal's claimed delta must equal the recomputed one, and a non-zero delta passes only if categorised journal entries add up to it.
+- A Loop A match must contain exactly one whole order. If it includes a payment, every refund and dispute row linked to that payment's order (`concord.match.orders`) must be in it too, so a match can't leave out the row that would unbalance it; and rows from separate orders (payments without order ids, say) can't be added up to fit a ledger amount.
+- Journal entries are checked by direction, not just size. Each must move the loop's control account (Accounts receivable for Loop A, Razorpay settlements receivable for Loop B). Crediting it counts as +amount and debiting it as −amount, and the signed total must equal the delta. An entry booking a shortfall therefore can't explain an excess.
+- Records whose id appeared twice with different contents (a conflicting duplicate from ingest) are held back, and so are settlements that any copy of such a recon row names, including a copy ingest dropped: that settlement is missing a row, so its total may be wrong. Ingest kept one copy, but nothing says it was the right one. Held records stay in play as competitors: a held credit still owns the settlement its UTR names, a credit whose UTR names a held settlement still searches for and claims the settlements it could batch with, and a held settlement or ledger entry still makes a tie. A short credit whose only fit includes a held settlement is a `duplicate`, not a bank-charge proposal. But no match containing one is accepted, and the gate refuses them. In the residue they're reported as `duplicate`, together with whatever they were competing with.
+- The pipeline auto-accepts only proposals that pass with delta 0. Explained deltas stay in review in Phase 3; the agent's policy decides later.
+- Each stage's pass repeats until it accepts nothing new, and a later pass also accepts earlier stages' rules. Consuming records in S2 can make an S1 pairing unique, for example when a typo'd entry finds its own order and frees the one it collided with. Proposals keep the stage of the rule that produced them; the funnel counts by rule stage.
+- Ids are content hashes: `M<loop>-…` from the member set, `X<loop>-…` from category and records, `run_…` from the inputs, config and matcher version. The inputs fingerprint covers every field the matcher can read, raw fields included, plus the conflicts and the ingest issues, in a canonical order that doesn't depend on record order. A run keeps its ingest issues (rows ingest rejected, such as a zero credit), so a reviewer sees what never reached the matcher. The same inputs always give the same ids, and different inputs never share a run id.
+
+**Alternatives.** Trust the proposal's delta (the agent could then claim a balance that isn't there). Strict one-rule-per-pass staging (loses matches that become unique late).
+
+**Consequences.** On generated data the deterministic stages never produce a gate rejection; a property test asserts this, so a uniqueness bug surfaces as a test failure. The agent's rejections in Phase 5 use the same list.
+
+---
+
+## ADR-019: Results store and Phase 3 scoring
+
+**Context.** Phase 3 needs a results store and a way to check its acceptance criteria before the Phase 4 eval harness exists.
+
+**Decision.**
+- `concord.store` has a `ResultsStore` protocol and a SQLite implementation. A run is stored once as canonical JSON, plus `matches`, `match_members` and `exceptions` tables for the dashboard's lookups. Runs are immutable: re-saving the same content is a no-op, and different content under the same run id is an error. Each save takes the write lock before looking for the run (`BEGIN IMMEDIATE`), so concurrent saves of the same run can't collide; reads take no lock, and opening an existing store only reads its schema version, so it never waits on another process's write. In-memory and empty paths are refused, because each call opens its own connection.
+- `concord match` refuses `--db` and `--json` pointing at the same file, or at any of the dataset's files (`truth.json` and `config.json` included), by path or as a hard link.
+- `concord.eval.score` computes precision, recall, match rate and its ceiling per loop as integer counts, shown in basis points rounded down.
+- **Match rate** is records in accepted matches ÷ all records after dedupe, as EVAL.md defines it. The **ceiling** is the share of records in true matches. The rest are true exceptions no matcher should accept, so on `easy` the ceiling is about 98.9%, not 100%.
+- A new category, `ambiguous_match`, covers Loop A cases where more than one counterpart fits or an order id is named twice. Truth never uses it; it exists so the matcher can say "I abstained" instead of picking an unrelated category.
+- A second new category, `overpayment`, covers payments that exceed the amount due with no refund involved. Before it existed, these were filed as `partial_refund`, which DOMAIN.md defines as something else.
+
+**Alternatives.** Defer the store to Phase 4 (the plan lists it under Phase 3). Use floats for ratios in scoring (the eval package is allowed floats, but integers keep reports reproducible to the digit).
+
+**Consequences.** The fee check (GST identity always; rates when configured) is tested with hand-built cases rather than a generator knob, so the Phase 2 fixtures are unchanged. Phase 4 extends `score` with exception metrics, categories, value and workload.

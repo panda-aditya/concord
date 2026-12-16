@@ -45,6 +45,8 @@ class ExceptionCategory(StrEnum):
     ORPHAN_PAYMENT = "orphan_payment"
     PARTIAL_PAYMENT = "partial_payment"
     PARTIAL_REFUND = "partial_refund"
+    OVERPAYMENT = "overpayment"
+    """Payments exceed what the ledger says is due, with no refund involved."""
     DISPUTE_HOLD = "dispute_hold"
     ADJUSTMENT = "adjustment"
     DUPLICATE = "duplicate"
@@ -55,6 +57,8 @@ class ExceptionCategory(StrEnum):
     UNEXPLAINED_DEDUCTION = "unexplained_deduction"
     ORPHAN_BANK_CREDIT = "orphan_bank_credit"
     UNSETTLED = "unsettled"
+    AMBIGUOUS_MATCH = "ambiguous_match"
+    """More than one counterpart fits equally well (Loop A); the matcher abstains."""
 
 
 class ProposedJournalEntry(CanonicalModel):
