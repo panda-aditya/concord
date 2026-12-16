@@ -281,3 +281,30 @@ Ambiguity is not a truth property: a batched credit where two subsets of settlem
 **Alternatives.** Defer the store to Phase 4 (the plan lists it under Phase 3). Use floats for ratios in scoring (the eval package is allowed floats, but integers keep reports reproducible to the digit).
 
 **Consequences.** The fee check (GST identity always; rates when configured) is tested with hand-built cases rather than a generator knob, so the Phase 2 fixtures are unchanged. Phase 4 extends `score` with exception metrics, categories, value and workload.
+
+---
+
+## ADR-020: Eval harness v1: record-level exception metrics, the eval's own ambiguity check and a CI gate
+
+**Context.** Phase 4 turns the Phase 3 scorer into the full metric set in EVAL.md, an ablation runner and a report, and adds the CI regression gate. Several definitions had more than one reasonable reading.
+
+**Decision.**
+- **Exception metrics are over records, not clusters.** A run's exceptions and ground truth's exceptions are cut differently (a payment tied between two ledger entries sits in two clusters), so they're compared record by record. A record is flagged if it's in any exception; exception precision is flagged records that are true exceptions, recall is true exceptions that were flagged.
+- **Category accuracy is strict.** A flagged true exception counts as right only if every exception it appears in has its true category. A record caught in two clusters with different categories isn't credited for being right in one of them.
+- **Ambiguity is the eval's, not the matcher's (ADR-014).** `concord.eval.ambiguity` counts the sets of settlements that sum exactly to a credit, using a 14-day window (the matcher's default is 10) and no size or node caps. It counts by meet in the middle and only gives up above 40 candidates, reporting those as "too crowded to check" rather than guessing. The only identity evidence it honours is an exact UTR, compared after normalising case and separators, in the credit's narration or reference column (other columns aren't evidence). A credit naming exactly one settlement must include it and no other credit may use it. Evidence that doesn't single one thing out counts for nothing: a UTR two settlements share, or a credit naming two settlements. A settlement two credits both name is contested, and both credits count as ambiguous. Accepts whose credit is too crowded to check are reported as **unchecked**, never as safe. A Loop B accept of an ambiguous credit is an **unsafe accept** even if the pick is right; a true Loop B match left unaccepted because its credit is ambiguous is a **justified abstention**.
+- **Value** is the ledger amount of Loop A matches plus the bank credit of Loop B matches; **₹ in exceptions** sums each exception's amount at risk, so a record in two clusters counts in both.
+- **Coverage before scoring.** Scoring (the full run and every ablation step) refuses to run unless ingest produced exactly the records ground truth partitions, each record sits in exactly one truth group, and the run counted them per kind, so an ingest that drops rows can't flatter a ratio (or turn every ratio into 0/0, which `bps` reads as 100%).
+- **Pooling.** Per-preset numbers sum counts over seeds and then divide, with the worst seed shown beside precision and match rate.
+- **Timing.** Each ablation step ingests its own copy of the inputs, because inputs cache indexes on first use and a later step mustn't get them for free. Records per second is the full step's ingest plus match.
+- **The report's identity** (`eval_<hash>`) covers presets, seeds, n, match config and code, matcher and generator versions. Timings and the machine are recorded but don't change it, so every number except the timings repeats exactly on a rerun.
+- **The unresolved-exceptions table** is sorted by ₹ at risk and cut at `--max-rows` (default 200) in the markdown, with the cut stated and a per-category summary above it. The JSON keeps every row.
+- **Held-out seeds.** `concord eval` defaults to seeds 100–104. The committed report uses seeds 100–119 for all four presets. The matcher's settings were fixed in Phase 3 and nothing was tuned against these seeds.
+- **CI gate.** `realistic`, seeds 0–2, 500 orders, deterministic stages, compared with `eval/baseline.json`. It fails if pooled precision or match rate falls more than 1 percentage point, compared as exact fractions of the stored counts (rounded rates could let a 1.006-point fall pass); recall is reported but not gated. It also fails if the CI eval counts no records. It runs in about 3 seconds and gives identical numbers on every machine, so `concord eval-baseline --update` is only for intended changes.
+
+**Alternatives.**
+- Cluster-level exception matching (needs a rule for pairing clusters that are cut differently, which would hide the very ties the matcher reports).
+- Lenient category scoring (any matching cluster counts).
+- Reusing the matcher's subset search for ambiguity, which would let a narrower matcher window or tighter caps make accepts look safe.
+- Gating on per-seed numbers, which makes the gate brittle at 500 orders.
+
+**Consequences.** The noise sweep and the 1k/10k/100k scale runs listed in EVAL.md are not in v1; the runner takes any preset, seed and size, so both are a loop over `run_dataset` when needed (Phase 9 at the latest). Per-stage throughput is shown as cumulative ablation timings, not separately timed stages. The generator doesn't produce exact-paise ties between sets of settlements, so on generated data the unsafe-accept count is 0 by construction of the data, not only by the matcher's care; ties are tested with hand-built cases until the generator gets a knob for them.

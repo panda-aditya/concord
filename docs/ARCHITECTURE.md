@@ -40,7 +40,7 @@ Concord ingests three sources, matches them with a deterministic pipeline, hands
 | `concord.llm` | Provider interface (`ollama` default; `anthropic`/`openai` optional), structured-output validation, response cache keyed by prompt hash. | — |
 | `concord.audit` | Append-only event log with `hash = sha256(prev_hash + canonical_json(event))`, chain verification and replay. | models, store |
 | `concord.store` | Repository interface with a SQLite implementation (Postgres is a swap). | models |
-| `concord.eval` | Metrics against ground truth, ablation and sweep runners, `report.md` and JSON. | everything above |
+| `concord.eval` | Metrics against ground truth, the eval's own ambiguity check, the ablation runner, `report.md` and JSON, and the CI regression baseline. | everything above |
 | `concord.api` | Read-only FastAPI app for the dashboard. The one write is a human review decision, stored as an audit event. | store, audit |
 | `web/` | Next.js dashboard: run overview, exception queue, match explorer, audit timeline. | api |
 

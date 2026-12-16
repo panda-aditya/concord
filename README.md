@@ -4,7 +4,7 @@ An AI finance controller that closes the payment-reconciliation loop for an Indi
 
 > Deterministic matching does the 90% that's arithmetic. A bounded AI agent handles the messy 10%, and it can't make up a match, because every proposal has to pass the books.
 
-Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status: Phase 3 (deterministic matcher, invariant gate and results store).**
+Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status: Phase 4 (eval harness: metrics, ablation and report on held-out seeds).**
 
 ## What it does
 
@@ -13,6 +13,19 @@ Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status
 - Hands the residue to a bounded agent with read-only tools, which proposes resolutions that must pass the same gate.
 - Leaves a short, prioritised exception queue, each with a plain-English diagnosis and a proposed resolution.
 - Records every decision in a hash-chained audit log that can be replayed byte for byte.
+
+## Results so far
+
+Deterministic stages only (no agent yet), on 20 held-out synthetic datasets per difficulty preset, 2,000 orders each. Ground truth comes from the generator, so these are measured, not estimated. Full report: [docs/results/phase-4-heldout.md](docs/results/phase-4-heldout.md); method: [docs/EVAL.md](docs/EVAL.md).
+
+| Preset | Precision | Match rate | Ceiling | Wrong accepts | Records / s |
+|---|---|---|---|---|---|
+| easy | 100.00% | 98.98% | 98.98% | 0 | 11,168 |
+| realistic | 100.00% | 96.29% | 96.40% | 0 | 10,139 |
+| hard | 99.99% | 90.74% | 91.80% | 1 | 6,494 |
+| adversarial | 99.99% | 80.71% | 84.87% | 2 | 2,961 |
+
+The ceiling is the share of records that truly belong to a match; everything above it is a genuine exception that should go to a person. The gap between match rate and ceiling is what the agent (Phase 5) is for.
 
 ## Out of scope
 
@@ -29,6 +42,8 @@ uv sync
 uv run pytest
 uv run concord make-dataset --preset realistic --n 5000   # writes data/realistic-s0-n5000/
 uv run concord match data/realistic-s0-n5000 --db data/concord.db   # match, score against truth.json, store
+uv run concord eval --seeds 100-104 --n 2000   # full report in reports/<id>/report.md
+uv run concord eval-baseline                  # the CI regression gate
 uv run uvicorn concord.api.app:app --reload   # http://localhost:8000/health
 
 cd web

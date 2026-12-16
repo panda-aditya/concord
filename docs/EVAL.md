@@ -50,19 +50,20 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 |---|---|
 | Match precision | exactly-correct accepted matches ÷ accepted matches |
 | Match recall | ground-truth groups accepted exactly ÷ ground-truth groups |
-| Match rate | records reconciled automatically ÷ all records (the Track 04 headline), per source and overall |
-| Exception precision / recall | over records flagged as exceptions vs true exceptions, overall and per category |
-| Category accuracy | for true exceptions, the fraction whose assigned category is correct |
-| Throughput | records per second, end to end and per stage, with the machine stated |
+| Match rate | records reconciled automatically ÷ all records (the Track 04 headline), per loop and overall |
+| Exception precision / recall | over records: flagged records that are true exceptions ÷ flagged records, and flagged true exceptions ÷ true exceptions; overall, per loop and per category. A record is flagged if it's in any exception |
+| Category accuracy | flagged true exceptions whose every assigned category is the true one ÷ flagged true exceptions (strict: a record in two clusters with different categories isn't right) |
+| Throughput | records per second end to end (ingest plus all stages, one core), and matcher time for each cumulative ablation step, with the machine stated |
 | Human workload | exceptions per 1,000 records; review queue size |
-| Unsafe accepts | auto-accepted Loop B matches where more than one subset of settlements fits the credit, counted even when the pick is right. Ambiguity is computed with a fixed window owned by the eval (not the matcher's own settings), so narrowing the matcher's window can't make it look safer |
+| Unsafe accepts | auto-accepted Loop B matches where more than one subset of settlements fits the credit, counted even when the pick is right. Ambiguity is computed by the eval (`concord.eval.ambiguity`): a 14-day window and exact counting with none of the matcher's caps. It gives up only above 40 candidates and reports those accepts as unchecked, never as safe. It never uses the matcher's own settings, so narrowing the matcher's window can't make it look safer (ADR-020) |
+| Justified abstentions | true Loop B matches left unaccepted whose credit the eval finds ambiguous |
 | Agent false-accept rate | agent auto-resolutions that passed the gate but are wrong ÷ agent auto-resolutions |
 | Gate rejects | agent proposals blocked by the gate (count and by reason) |
 | Budget exhaustion | exceptions ending `UNRESOLVED` because a budget ran out |
 | Mean steps | mean agent steps per exception |
-| Value | ₹ reconciled automatically vs ₹ left in exceptions (computed in paise, shown in ₹) |
+| Value | ₹ reconciled automatically (ledger amount of Loop A matches plus bank credit of Loop B matches) vs ₹ at risk in exceptions (computed in paise, shown in ₹) |
 
-Every metric is reported per loop, per difficulty preset and per seed, with mean and min across seeds.
+`report.json` has every Phase 4 metric per seed and per loop (match and exception metrics, categories, value, workload, unsafe accepts, wrong accepts, the funnel and the gate-reject count). Gate-reject reasons and the agent metrics arrive with the agent in Phase 5. The markdown pools them per preset (counts summed over seeds, then divided) and per loop, shows the worst seed beside precision and match rate, and has a per-seed summary table. Scoring refuses to run if the ingested records aren't exactly the records ground truth partitions, so a dropped row can't flatter a ratio.
 
 ## Experiments
 
@@ -81,18 +82,18 @@ Every metric is reported per loop, per difficulty preset and per seed, with mean
 
 ## Report
 
-`reports/<run_id>/report.md` plus `report.json`:
+`uv run concord eval --presets easy,realistic,hard,adversarial --seeds 100-104 --n 2000` writes `reports/<report_id>/report.md` plus `report.json` (`--out` picks another directory). The report id hashes everything that decides the numbers, so a rerun repeats every number except the timings:
 
 1. Header: run id, dataset parameters, config hash, code version, machine.
 2. Headline table: match rate, precision, recall, throughput, false-accept rate, ₹ reconciled.
 3. Funnel: records consumed at each stage.
 4. Per-category exception table.
-5. **Unresolved exceptions table:** every unresolved or needs-review exception with its category, ₹ at risk and diagnosis. Always included, never truncated silently (if long, the full list goes to the JSON and the markdown says how many are omitted).
+5. **Unresolved exceptions table:** every unresolved or needs-review exception with its category, ₹ at risk and diagnosis. Always included, never truncated silently: the markdown has a count per preset and category, then the largest by ₹ at risk up to `--max-rows` (default 200), and says how many more are in the JSON, which has every row.
 6. Failures: every wrong accepted match, with its members and the ground-truth group it should have been.
 
 ## CI regression gate
 
-From Phase 4, CI runs a small eval (`realistic`, a few fixed seeds, small N) and compares with the committed baseline. The build fails if precision or match rate falls by more than 1 percentage point.
+CI runs `uv run concord eval-baseline`: `realistic`, seeds 0–2, 500 orders each, compared with the committed `eval/baseline.json`. The build fails if pooled precision or pooled match rate falls by more than 1 percentage point; recall is shown but not gated. It takes about 3 seconds and the numbers are identical on every machine, so any movement is a real change. After an intended change, refresh the baseline with `uv run concord eval-baseline --update` and say why in the PR.
 
 ## Phase 3 results
 
@@ -110,11 +111,30 @@ The match rate column runs all three stages. The S1-only and S1+S2 columns are t
 - **Phase 3 target met:** on `easy`, precision is 1.0 and match rate is at least 98% on every seed. `tests/integration/test_match_pipeline.py` checks seeds 0–2.
 - **The one wrong accept** is the known Loop A residual risk (ADR-016): `adversarial` seed 3, an unpaid entry and an unbooked payment whose receipts are one digit apart.
 - **The gate rejected nothing** in any run. The deterministic stages only propose what already balances; the gate is there for the agent in Phase 5, and a property test asserts zero rejects.
-- These numbers are from tuning seeds. Held-out seeds (100–119) are reserved for the Phase 4 report.
+- These numbers are from tuning seeds. The held-out results are in the next section.
+
+## Phase 4 results (held-out seeds)
+
+The full report is [docs/results/phase-4-heldout.md](results/phase-4-heldout.md): the metrics above per preset and per loop, a per-seed summary, the ablation, the funnel, the category table, the unresolved exceptions (22,727, summarised by category, the largest 150 listed) and every failure. It covers 4 presets × seeds 100–119 × 2,000 orders (80 datasets, 350,126 records), deterministic stages only. These seeds were never used to tune anything; the matcher's settings were fixed in Phase 3. `report.json` (6.6 MB) is not committed; `uv run concord eval --presets easy,realistic,hard,adversarial --seeds 100-119 --n 2000 --max-rows 150` regenerates it, and every number in it, except the timings.
+
+| Preset | Precision (worst seed) | Recall | Match rate (worst seed) | Ceiling | Wrong accepts | Unsafe accepts | Exceptions / 1k records | Records / s |
+|---|---|---|---|---|---|---|---|---|
+| easy | 100.00% (100.00%) | 100.00% | 98.98% (98.67%) | 98.98% | 0 | 0 | 9 | 11,168 |
+| realistic | 100.00% (100.00%) | 99.88% | 96.29% (95.84%) | 96.40% | 0 | 0 | 27 | 10,139 |
+| hard | 99.99% (99.94%) | 98.82% | 90.74% (89.84%) | 91.80% | 1 | 0 | 70 | 6,494 |
+| adversarial | 99.99% (99.93%) | 94.92% | 80.71% (79.13%) | 84.87% | 2 | 0 | 149 | 2,961 |
+
+- **Held-out numbers track the tuning seeds** (Phase 3 table above) to within half a point on every preset (`adversarial` moved most: 80.23% on tuning seeds, 80.71% held out), so the Phase 3 numbers weren't an artefact of the seeds they were checked on.
+- **All three wrong accepts are the known Loop A residual risk** (ADR-016): an unpaid ledger entry and an unbooked payment whose receipts are one character apart, paired by `receipt_edit1`. There's one on `hard` (seed 115) and two on `adversarial` (seeds 100 and 103). Loop B made no wrong accept.
+- **Unsafe accepts are 0, but that's a weak claim on this data.** The eval's ambiguity check is live (5–14 candidate settlements per credit; every accepted credit has exactly one fitting set), but the generator doesn't produce ties: a settlement total is the sum of many odd paise amounts, so two sets almost never add up to the same paise. Ties are covered by unit and golden tests. A generator knob that makes them (fixed-price products, round settlement totals) is needed before this metric can say much.
+- **Exception recall is ≥ 99.96%** on every loop and preset: true exceptions almost never get auto-matched. Exception precision falls with difficulty (Loop A: 100% on `easy`, 77.75% on `adversarial`) because the matcher leaves true matches for review rather than guess: 2,085 true matches weren't accepted, leaving 3,489 exceptions that hold only their records (a missed ledger entry and payment leave one each).
+- **S2 does most of the work after S1.** On `adversarial`, S1 alone reaches 39.68%, S1+S2 78.45% and S3 adds 2.26 points through batched Loop B credits. S3 never fires in Loop A, which has no many-to-many cases left after S2.
+- Timings are from an AMD Ryzen 9 8945HS laptop (16 logical CPUs, Windows 11, Python 3.12), one core, end to end including ingest. They vary between runs: the same report run earlier, alongside other work, came out 10–36% slower depending on the preset.
 
 ## Targets (from the plan)
 
 | Phase | Target |
 |---|---|
 | 3 | `easy`: precision 1.0, match rate ≥ 98% |
+| 4 | report for 3 presets × 5 seeds; numbers in README (done: 4 presets × 20 held-out seeds) |
 | 5 | `hard`: agent raises match rate over S1–S3 with false-accept rate ≤ 0.5% on held-out seeds |
