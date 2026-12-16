@@ -51,6 +51,10 @@ class NoiseConfig(BaseModel):
     """Rate of orphans in each source: unpaid ledger entries, unbooked payments, stray credits."""
     duplicate_rate: Prob = 0.0
     """Chance each exported row is duplicated in its export."""
+    tie_rate: Prob = 0.0
+    """Chance a settlement gets one extra, ordinary order sized so the settlement's total equals,
+    to the paisa, that of a larger settlement from the previous week (when there is one). A bank
+    credit for either can then be paid by either, so amounts alone can't say which it was."""
 
 
 class SynthConfig(BaseModel):
@@ -183,6 +187,7 @@ PRESETS: dict[str, SynthConfig] = {
             unexplained_delta_rate=0.02,
             orphan_rate=0.02,
             duplicate_rate=0.01,
+            tie_rate=0.03,
         ),
     ),
     "hard": SynthConfig(
@@ -205,6 +210,7 @@ PRESETS: dict[str, SynthConfig] = {
             unexplained_delta_rate=0.05,
             orphan_rate=0.05,
             duplicate_rate=0.03,
+            tie_rate=0.08,
         ),
     ),
     "adversarial": SynthConfig(
@@ -227,6 +233,7 @@ PRESETS: dict[str, SynthConfig] = {
             unexplained_delta_rate=0.1,
             orphan_rate=0.1,
             duplicate_rate=0.05,
+            tie_rate=0.15,
         ),
     ),
 }

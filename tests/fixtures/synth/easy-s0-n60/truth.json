@@ -3,8 +3,8 @@
     "preset": "easy",
     "seed": 0,
     "n_orders": 60,
-    "generator_version": "4",
-    "config_hash": "80085e3e2a7d8d11106cf08d28fec35ec3c5678d026d4b9cb9ac8dcbafb79473",
+    "generator_version": "5",
+    "config_hash": "31ca4a89538fca2f3bc2d8c352e5afb75fdcbb515a80e76a59fb7107805ab317",
     "as_of": "2026-11-11"
   },
   "matches": [

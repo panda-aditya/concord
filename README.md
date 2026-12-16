@@ -18,14 +18,14 @@ Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status
 
 Deterministic stages only (no agent yet), on 20 held-out synthetic datasets per difficulty preset, 2,000 orders each. Ground truth comes from the generator, so these are measured, not estimated. Full report: [docs/results/phase-4-heldout.md](docs/results/phase-4-heldout.md); method: [docs/EVAL.md](docs/EVAL.md).
 
-| Preset | Precision | Match rate | Ceiling | Wrong accepts | Records / s |
-|---|---|---|---|---|---|
-| easy | 100.00% | 98.98% | 98.98% | 0 | 11,168 |
-| realistic | 100.00% | 96.29% | 96.40% | 0 | 10,139 |
-| hard | 99.99% | 90.74% | 91.80% | 1 | 6,494 |
-| adversarial | 99.99% | 80.71% | 84.87% | 2 | 2,961 |
+| Preset | Precision | Match rate | Ceiling | Wrong accepts | Unsafe accepts | Records / s |
+|---|---|---|---|---|---|---|
+| easy | 100.00% | 98.98% | 98.98% | 0 | 0 | 10,011 |
+| realistic | 100.00% | 96.30% | 96.41% | 0 | 2 | 6,906 |
+| hard | 99.99% | 90.67% | 91.83% | 1 | 10 | 5,502 |
+| adversarial | 99.99% | 80.39% | 84.97% | 2 | 35 | 2,396 |
 
-The ceiling is the share of records that truly belong to a match; everything above it is a genuine exception that should go to a person. The gap between match rate and ceiling is what the agent (Phase 5) is for.
+The ceiling is the share of records that truly belong to a match; everything above it is a genuine exception that should go to a person. An unsafe accept is a bank credit that more than one set of settlements could pay, accepted anyway; the matcher's pick was right in all 47, but how it settles which credit owns a settlement is an open decision (ADR-021). The gap between match rate and ceiling is what the agent (Phase 5) is for.
 
 ## Out of scope
 

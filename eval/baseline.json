@@ -1,16 +1,16 @@
 {
-  "accepted": 1487,
-  "correct": 1487,
-  "match_rate_bps": 9612,
+  "accepted": 1490,
+  "correct": 1490,
+  "match_rate_bps": 9613,
   "n_orders": 500,
   "precision_bps": 10000,
   "preset": "realistic",
   "recall_bps": 9986,
-  "records": 3255,
-  "records_matched": 3129,
+  "records": 3261,
+  "records_matched": 3135,
   "seeds": [
     {
-      "match_rate_bps": 9621,
+      "match_rate_bps": 9623,
       "precision_bps": 10000,
       "recall_bps": 9979,
       "seed": 0
@@ -28,10 +28,10 @@
       "seed": 2
     }
   ],
-  "true_matches": 1489,
+  "true_matches": 1492,
   "versions": {
     "code": "0.1.0",
-    "generator": "4",
+    "generator": "5",
     "matcher": "1"
   }
 }

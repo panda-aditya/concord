@@ -191,6 +191,7 @@ The generator is what makes "measured accuracy" real. It emits all three sources
 | `unexplained_delta_rate` | small bank-side deductions or rounding with no record (true exceptions) |
 | `orphan_rate` | ledger entries with no payment and bank credits with no settlement (true exceptions) |
 | `duplicate_rate` | duplicated rows in an export (must be deduped, not double-matched) |
+| `tie_rate` | an extra order sized so a settlement's total equals an earlier one's to the paisa, so amounts alone can't tell which a bank credit paid (ADR-021) |
 
 Difficulty presets: `easy`, `realistic`, `hard`, `adversarial`. Every dataset is fully defined by `(preset, seed, N)`.
 

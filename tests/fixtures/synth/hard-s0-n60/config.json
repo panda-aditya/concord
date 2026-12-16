@@ -80,6 +80,7 @@
       "orphan_rate": 0.05,
       "partial_refund_rate": 0.08,
       "receipt_mismatch_rate": 0.15,
+      "tie_rate": 0.08,
       "unexplained_delta_rate": 0.05,
       "utr_garble_rate": 0.1,
       "utr_missing_rate": 0.15
