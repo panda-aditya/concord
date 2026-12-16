@@ -12,13 +12,16 @@ import platform
 import sys
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
 from concord import __version__
-from concord.eval.metrics import RunMetrics, check_coverage, evaluate
+from concord.agent import AGENT_VERSION, AgentPolicy, run_agent
+from concord.eval.metrics import AgentMetrics, RunMetrics, agent_metrics, check_coverage, evaluate
 from concord.eval.score import score
+from concord.llm import LLMClient
 from concord.match import (
     ALL_STAGES,
     MATCHER_VERSION,
@@ -35,7 +38,18 @@ ABLATION: tuple[tuple[str, tuple[Stage, ...]], ...] = (
     ("S1+S2", (Stage.S1, Stage.S2)),
     ("S1+S2+S3", (Stage.S1, Stage.S2, Stage.S3)),
 )
-"""Each step adds one stage. The agent joins as a fourth step in Phase 5."""
+"""Each step adds one stage. With an agent, `S1+S2+S3+agent` follows as a fourth step."""
+
+AGENT_STEP = "S1+S2+S3+agent"
+
+
+@dataclass(frozen=True)
+class AgentSetup:
+    """The agent to run after the matcher: a model client (None runs triage only) and its
+    policy."""
+
+    client: LLMClient | None
+    policy: AgentPolicy = field(default_factory=AgentPolicy)
 
 
 class _Frozen(BaseModel):
@@ -66,12 +80,15 @@ class DatasetRun(_Frozen):
     match_ms: int
     """Full run (all stages), matcher only."""
     metrics: RunMetrics
+    """With an agent, these are the numbers after the agent."""
     ablation: tuple[AblationStep, ...]
+    agent: AgentMetrics | None = None
+    agent_ms: int = 0
 
     @property
     def records_per_second(self) -> int:
-        """End to end: ingest plus the full match, rounded down."""
-        elapsed = self.ingest_ms + self.match_ms
+        """End to end: ingest plus the full match (and the agent, if it ran), rounded down."""
+        elapsed = self.ingest_ms + self.match_ms + self.agent_ms
         return 0 if elapsed == 0 else self.records * 1000 // elapsed
 
 
@@ -79,7 +96,13 @@ def _ms(start: int) -> int:
     return (time.perf_counter_ns() - start) // 1_000_000
 
 
-def run_dataset(preset: str, seed: int, n: int, config: MatchConfig | None = None) -> DatasetRun:
+def run_dataset(
+    preset: str,
+    seed: int,
+    n: int,
+    config: MatchConfig | None = None,
+    agent: AgentSetup | None = None,
+) -> DatasetRun:
     """Score one dataset. `config` sets thresholds; the stages are the ablation's to choose,
     so a config that restricts them is refused rather than silently overridden."""
     base = config or MatchConfig()
@@ -92,8 +115,9 @@ def run_dataset(preset: str, seed: int, n: int, config: MatchConfig | None = Non
 
     texts = dataset_texts(dataset)
     steps: list[AblationStep] = []
-    full_ms = ingest_ms = 0
+    full_ms = ingest_ms = agent_ms = 0
     metrics: RunMetrics | None = None
+    agent_result: AgentMetrics | None = None
     run_id = ""
     for name, stages in ABLATION:
         # Fresh inputs per step: they cache indexes on first use, and a step must not get
@@ -123,6 +147,26 @@ def run_dataset(preset: str, seed: int, n: int, config: MatchConfig | None = Non
             ingest_ms = step_ingest_ms
             run_id = result.run_id
             metrics = evaluate(inputs, result, dataset.truth)
+            if agent is not None:
+                started = time.perf_counter_ns()
+                agent_run = run_agent(inputs, result, agent.client, cfg, agent.policy)
+                agent_ms = _ms(started)
+                final = agent_run.result
+                check_coverage(inputs, final, dataset.truth)
+                quick = score(final, dataset.truth)
+                steps.append(
+                    AblationStep(
+                        stages=AGENT_STEP,
+                        records_matched=sum(lp.records_matched for lp in quick.loops),
+                        match_rate_bps=quick.match_rate_bps,
+                        precision_bps=quick.precision_bps,
+                        recall_bps=quick.recall_bps,
+                        wrong=len(quick.wrong_matches),
+                        match_ms=elapsed + agent_ms,
+                    )
+                )
+                metrics = evaluate(inputs, final, dataset.truth)
+                agent_result = agent_metrics(agent_run, dataset.truth)
     assert metrics is not None
     as_of = dataset.truth.meta.as_of
     return DatasetRun(
@@ -138,6 +182,8 @@ def run_dataset(preset: str, seed: int, n: int, config: MatchConfig | None = Non
         match_ms=full_ms,
         metrics=metrics,
         ablation=tuple(steps),
+        agent=agent_result,
+        agent_ms=agent_ms,
     )
 
 
@@ -147,24 +193,30 @@ def run_all(
     n: int,
     config: MatchConfig | None = None,
     progress: Callable[[DatasetRun], None] | None = None,
+    agent: AgentSetup | None = None,
 ) -> list[DatasetRun]:
     runs: list[DatasetRun] = []
     seed_list = list(seeds)
     for preset in presets:
         for seed in seed_list:
-            run = run_dataset(preset, seed, n, config)
+            run = run_dataset(preset, seed, n, config, agent)
             runs.append(run)
             if progress is not None:
                 progress(run)
     return runs
 
 
-def versions() -> dict[str, str]:
-    return {
+def versions(agent: AgentSetup | None = None) -> dict[str, str]:
+    found = {
         "code": __version__,
         "matcher": MATCHER_VERSION,
         "generator": GENERATOR_VERSION,
     }
+    if agent is not None:
+        found["agent"] = AGENT_VERSION
+        found["agent_policy"] = agent.policy.policy_hash()
+        found["model"] = agent.client.model if agent.client is not None else "none"
+    return found
 
 
 def machine() -> dict[str, str]:
