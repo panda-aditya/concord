@@ -44,3 +44,7 @@ npm run dev                                   # http://localhost:3000
 - [Evaluation](docs/EVAL.md): metrics and protocol
 - [Decisions](docs/DECISIONS.md)
 - [Conventions](docs/CONVENTIONS.md)
+
+## License
+
+[MIT](LICENSE)
