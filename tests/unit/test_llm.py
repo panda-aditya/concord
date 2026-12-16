@@ -60,6 +60,21 @@ def test_provider_settings_are_part_of_the_cache_key(tmp_path: Path) -> None:
     assert LLMClient(Sized(4096), cache).complete(request) == "ctx 4096"
     assert LLMClient(Sized(8192), cache).complete(request) == "ctx 8192"
 
+    here, there = OllamaProvider(host="http://a:11434"), OllamaProvider(host="http://b:11434")
+    assert request.key("ollama", "m", here.settings) != request.key("ollama", "m", there.settings)
+
+
+def test_a_provider_without_settings_still_works() -> None:
+    @dataclass
+    class Plain:
+        name: str = "plain"
+        model: str = "m"
+
+        def complete(self, request: LLMRequest) -> str:
+            return "ok"
+
+    assert LLMClient(Plain()).complete(_request()) == "ok"
+
 
 def test_client_caches_replies_by_request(tmp_path: Path) -> None:
     provider = ScriptedProvider(lambda r: '{"verdict": "ok", "score": 1}')

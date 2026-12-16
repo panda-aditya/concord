@@ -111,18 +111,27 @@ class Residue:
             if g.payments and not any(r in consumed for r in g.refs)
         ]
         self.entries = [e for e in inputs.ledger if ledger_ref(e) not in consumed]
+        # The dropped copies of conflicting records: any copy may be the true one, so each
+        # competes as a rival. They share their kept copy's id, so they are quarantined, and a
+        # pairing with one is always blocked.
+        rival_entries = [e for e in inputs.ledger_variants if ledger_ref(e) not in consumed]
+        rival_groups = [
+            g
+            for g in build_groups(inputs.txn_variants, config)
+            if g.payments and not any(r in consumed for r in g.refs)
+        ]
         self.order_claims: dict[str, list[str]] = defaultdict(list)
-        for e in inputs.ledger:
+        for e in (*inputs.ledger, *inputs.ledger_variants):
             oid = ledger_order_id(e, config)
-            if oid is not None:
+            if oid is not None and e.id not in self.order_claims[oid]:
                 self.order_claims[oid].append(e.id)
         self.group_by_row = {t.entity_id: g for g in self.groups for t in g.rows}
         self.entry_by_id = {e.id: e for e in self.entries}
         self.groups_by_gross: dict[int, list[OrderGroup]] = defaultdict(list)
-        for g in self.groups:
+        for g in (*self.groups, *rival_groups):
             self.groups_by_gross[g.gross].append(g)
         self.entries_by_due: dict[int, list[LedgerEntry]] = defaultdict(list)
-        for e in self.entries:
+        for e in (*self.entries, *rival_entries):
             self.entries_by_due[e.amount_due].append(e)
 
     def assess(self, entry: LedgerEntry, group: OrderGroup) -> LoopACandidate | None:

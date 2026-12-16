@@ -74,6 +74,8 @@ class DatasetRun(_Frozen):
     as_of: str | None
     run_id: str
     """The matcher's run id for the full run (inputs, config and code versions)."""
+    agent_run_id: str | None = None
+    """With an agent, the run id of the extended run the metrics describe."""
     records: int
     generate_ms: int
     ingest_ms: int
@@ -119,6 +121,7 @@ def run_dataset(
     metrics: RunMetrics | None = None
     agent_result: AgentMetrics | None = None
     run_id = ""
+    agent_run_id: str | None = None
     for name, stages in ABLATION:
         # Fresh inputs per step: they cache indexes on first use, and a step must not get
         # them for free from the one before.
@@ -152,6 +155,7 @@ def run_dataset(
                 agent_run = run_agent(inputs, result, agent.client, cfg, agent.policy)
                 agent_ms = _ms(started)
                 final = agent_run.result
+                agent_run_id = final.run_id
                 check_coverage(inputs, final, dataset.truth)
                 quick = score(final, dataset.truth)
                 steps.append(
@@ -176,6 +180,7 @@ def run_dataset(
         synth_config_hash=synth_config.config_hash(),
         as_of=None if as_of is None else as_of.isoformat(),
         run_id=run_id,
+        agent_run_id=agent_run_id,
         records=metrics.records,
         generate_ms=generate_ms,
         ingest_ms=ingest_ms,

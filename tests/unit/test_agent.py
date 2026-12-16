@@ -2,10 +2,12 @@
 
 import http.server
 import json
+import sqlite3
 import threading
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from builders import at, credit, inputs, ledger, payment, settlement
@@ -17,7 +19,8 @@ from concord.agent.tools import Tools
 from concord.eval.metrics import agent_metrics, check_coverage
 from concord.eval.report import Report, preset_summary, render_markdown
 from concord.eval.runner import AGENT_STEP, AgentSetup, machine, run_dataset, versions
-from concord.llm import LLMClient, LLMRequest, OllamaProvider
+from concord.ingest.ledger import parse_ledger_csv
+from concord.llm import LLMClient, LLMRequest, LLMUnavailableError, OllamaProvider
 from concord.llm.testing import DownProvider, ScriptedProvider
 from concord.match import MatchConfig, ReconInputs, inputs_from_texts, run_matcher
 from concord.match.pipeline import MatchResult
@@ -385,6 +388,17 @@ def test_the_extended_run_has_its_own_id(tmp_path: Path) -> None:
     assert len(store.list_runs()) == 3
 
 
+def test_a_run_stored_before_base_run_id_existed_can_be_saved_again(tmp_path: Path) -> None:
+    result, _ = _run(typo_inputs(), None)
+    store = SqliteStore(tmp_path / "runs.db")
+    store.save_run(result)
+    old = json.loads(result.model_dump_json())
+    del old["base_run_id"]
+    with sqlite3.connect(tmp_path / "runs.db") as db:
+        db.execute("UPDATE runs SET result_json = ?", (json.dumps(old, separators=(",", ":")),))
+    store.save_run(result)  # no "already stored with different content"
+
+
 def test_without_a_client_everything_goes_to_review() -> None:
     result, agent = _run(typo_inputs(), None)
     assert agent.accepted == ()
@@ -414,6 +428,77 @@ def test_loop_b_proposals_are_never_auto_resolved() -> None:
     assert "never auto-resolves Loop B" in verdict.reasons[0]
 
 
+@pytest.mark.parametrize("kept_first", [True, False])
+def test_a_dropped_conflicting_copy_is_still_a_rival(kept_first: bool) -> None:
+    # Two copies of L2 disagree on the amount; ingest keeps one. Whichever it keeps, the copy
+    # that fits pay_1 competes with L1, so L1 + pay_1 is not unique.
+    fits = ledger("L2", "INV-000075", 199_900, when=at(0, 3))
+    other = ledger("L2", "INV-000075", 170_000, when=at(0, 3))
+    kept, dropped = (other, fits) if kept_first else (fits, other)
+    base = typo_inputs()
+    recon = ReconInputs(
+        ledger=(*base.ledger, kept),
+        txns=base.txns,
+        settlements=(),
+        bank=(),
+        conflicts=frozenset({RecordRef(kind=RecordKind.LEDGER, id="L2")}),
+        ledger_variants=(dropped,),
+    )
+    residue = Residue(recon, MatchConfig(), set())
+    (l1,) = residue.orders_for(recon.ledger_by_id["L1"])
+    assert not residue.unique(l1)
+    _, agent = _run(recon, oracle())
+    assert agent.accepted == ()
+
+
+def test_ingest_keeps_the_dropped_copy_of_a_conflict() -> None:
+    header = "id,receipt,amount_due,created_at,status\n"
+    text = (
+        header
+        + "L2,INV-000075,1700.00,2026-03-02T10:03:00+00:00,paid\n"
+        + "L2,INV-000075,1999.00,2026-03-02T10:03:00+00:00,paid\n"
+    )
+    parsed = parse_ledger_csv(text)
+    assert [e.amount_due for e in parsed.records] == [170_000]
+    assert [e.amount_due for e in parsed.variants] == [199_900]
+
+
+def test_a_loop_b_suggestion_must_stay_inside_the_case() -> None:
+    from concord.agent.controller import _outside_cluster  # pyright: ignore[reportPrivateUsage]
+
+    credit_ref = RecordRef(kind=RecordKind.BANK_CREDIT, id="bnk_1")
+    in_case = RecordRef(kind=RecordKind.SETTLEMENT, id="setl_1")
+    elsewhere = RecordRef(kind=RecordKind.SETTLEMENT, id="setl_9")
+    cluster = SimpleNamespace(loop=Loop.B, records=(in_case, credit_ref))
+    residue = Residue(inputs(), MatchConfig(), set())
+
+    def proposal(*members: RecordRef) -> MatchProposal:
+        return MatchProposal(
+            id="MB-x",
+            loop=Loop.B,
+            members=members,
+            stage=Stage.AGENT,
+            rule="agent_proposal",
+            confidence_bps=9_000,
+        )
+
+    assert _outside_cluster(proposal(in_case, credit_ref), cluster, residue) == []  # type: ignore[arg-type]
+    assert _outside_cluster(proposal(elsewhere, credit_ref), cluster, residue) == ["setl_9"]  # type: ignore[arg-type]
+
+
+def test_a_turn_without_a_request_is_not_counted() -> None:
+    def tool_first(request: LLMRequest) -> str:
+        return json.dumps(
+            {"action": "call_tool", "tool_name": "lookup_ledger", "tool_arg": "INV-000874"}
+        )
+
+    _, agent = _run(typo_inputs(), tool_first, AgentPolicy(max_llm_calls=1))
+    (decision,) = [d for d in agent.decisions if d.asked_model]
+    assert decision.status is ExceptionStatus.UNRESOLVED
+    assert decision.turns == 1
+    assert decision.tool_calls == 1
+
+
 # -- the model is down ---------------------------------------------------------------------
 
 
@@ -440,6 +525,15 @@ def test_model_down_keeps_deterministic_matches_and_marks_the_residue(
     marked = [e for e in agent.result.exceptions if e.diagnosis.endswith("(agent unavailable)")]
     assert len(marked) >= 6  # every cluster that would have gone to the model
     check_coverage(recon, agent.result, truth)  # type: ignore[arg-type]
+
+
+def test_after_an_outage_every_case_is_marked_whatever_its_order() -> None:
+    # A0's case comes before L1's (which fails) and has no candidate: still marked.
+    orphan = ledger("A0", "INV-000111", 55_500, when=at(2))
+    recon = typo_inputs(extra=(orphan,))
+    agent = run_agent(recon, run_matcher(recon), LLMClient(DownProvider()))
+    (a0,) = [e for e in agent.result.exceptions if e.records[0].id == "A0"]
+    assert a0.diagnosis.endswith("(agent unavailable)")
 
 
 def test_after_an_outage_every_later_case_is_marked() -> None:
@@ -482,6 +576,32 @@ def test_a_reply_cut_off_mid_stream_is_an_outage() -> None:
     assert all(e.status is ExceptionStatus.NEEDS_REVIEW for e in agent.result.exceptions)
 
 
+def test_an_error_reply_cut_off_mid_body_is_an_outage() -> None:
+    class Broken(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(503)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"overloade")
+            self.wfile.flush()
+            self.close_connection = True
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Broken)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        provider = OllamaProvider(host=f"http://127.0.0.1:{server.server_address[1]}", timeout_s=5)
+        with pytest.raises(LLMUnavailableError, match="HTTP 503"):
+            provider.complete(LLMRequest(messages=(), schema={}))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_agent_on_generated_data_accepts_only_true_matches(
     hard_small: tuple[ReconInputs, MatchResult, object],
 ) -> None:
@@ -505,6 +625,8 @@ def test_eval_adds_the_agent_as_an_ablation_step() -> None:
     assert run.agent is not None
     assert run.agent.auto_resolved == 6
     assert run.agent.false_accepts == 0
+    assert run.agent_run_id is not None
+    assert run.agent_run_id != run.run_id
     added = run.ablation[-1].records_matched - run.ablation[-2].records_matched
     assert run.metrics.funnel.get("A:agent") == added
     report = Report(

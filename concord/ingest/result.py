@@ -24,3 +24,6 @@ class IngestResult[T]:
     issues: list[str] = field(default_factory=list[str])
     skipped: int = 0
     """Input rows ignored on purpose (e.g. bank debit lines)."""
+    variants: list[T] = field(default_factory=list[T])
+    """Dropped copies whose content differed from the kept one (a same-id conflict). Which copy
+    is right is unknown, so the agent treats each as a possible rival."""
