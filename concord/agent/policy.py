@@ -75,6 +75,7 @@ def judge(
             "or the payment isn't within the hour after the ledger entry)"
         )
     else:
+        reasons += candidate.blockers
         if not residue.unique(candidate):
             reasons.append("another leftover record fits one side as well")
         if candidate.entry.status is not LedgerStatus.PAID:

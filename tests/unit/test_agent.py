@@ -1,7 +1,11 @@
 """The controller agent: evidence, tools, policy, the bounded loop and the model-down path."""
 
+import http.server
 import json
+import threading
 from collections.abc import Callable
+from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from builders import at, credit, inputs, ledger, payment, settlement
@@ -11,9 +15,9 @@ from concord.agent.evidence import Residue, edit_distance, receipt_distance
 from concord.agent.policy import judge
 from concord.agent.tools import Tools
 from concord.eval.metrics import agent_metrics, check_coverage
-from concord.eval.report import Report, render_markdown
+from concord.eval.report import Report, preset_summary, render_markdown
 from concord.eval.runner import AGENT_STEP, AgentSetup, machine, run_dataset, versions
-from concord.llm import LLMClient, LLMRequest
+from concord.llm import LLMClient, LLMRequest, OllamaProvider
 from concord.llm.testing import DownProvider, ScriptedProvider
 from concord.match import MatchConfig, ReconInputs, inputs_from_texts, run_matcher
 from concord.match.pipeline import MatchResult
@@ -27,6 +31,7 @@ from concord.models import (
     RecordRef,
     Stage,
 )
+from concord.store import SqliteStore
 from concord.synth import generate, preset_config
 from concord.synth.writer import dataset_texts
 
@@ -168,15 +173,128 @@ def test_a_second_fitting_ledger_entry_blocks_auto_resolution() -> None:
     assert any("another leftover record" in r for d in decisions for r in d.reasons)
 
 
-def test_gate_blocks_a_proposal_that_reuses_a_matched_record() -> None:
+def test_a_proposal_outside_the_case_is_refused() -> None:
+    # pay_3 is already matched to L3: not part of L1's case.
     _, agent = _run(typo_inputs(), proposes(["L1", "pay_3"]))
     assert agent.accepted == ()
+    (decision,) = [d for d in agent.decisions if d.asked_model]
+    assert decision.status is ExceptionStatus.NEEDS_REVIEW
+    assert decision.proposal is None
+    assert any("outside this case" in r for r in decision.reasons)
+
+
+def test_a_decision_on_one_case_cannot_accept_another_case() -> None:
+    # Two typo pairs, far apart in time: two cases. A model that names the second pair while
+    # looking at the first gets nothing for the first; the second case is decided on its own.
+    second = inputs(
+        ledger=(ledger("L2", "INV-000962", 349_900, when=at(5)),),
+        txns=(payment("pay_2", 349_900, order_id="order_2", receipt="INV-000092", when=at(5, 4)),),
+    )
+    recon = typo_inputs()
+    recon = inputs(
+        ledger=(*recon.ledger, *second.ledger),
+        txns=(*recon.txns, *second.txns),
+    )
+    _, agent = _run(recon, proposes(["L2", "pay_2"]))
+    assert _ids(agent.accepted) == [["L2", "pay_2"]]
+    (l1,) = [d for d in agent.decisions if RecordRef(kind=RecordKind.LEDGER, id="L1") in d.records]
+    assert l1.status is ExceptionStatus.NEEDS_REVIEW
+    assert any("outside this case" in r for r in l1.reasons)
+
+
+def _quarantined_pay_1() -> ReconInputs:
+    recon = typo_inputs()
+    held = frozenset({RecordRef(kind=RecordKind.RAZORPAY_TXN, id="pay_1")})
+    return inputs(ledger=recon.ledger, txns=recon.txns, conflicts=held)
+
+
+def test_gate_blocks_a_proposal_with_a_quarantined_record() -> None:
+    _, agent = _run(_quarantined_pay_1(), proposes(["L1", "pay_1"]))
+    assert agent.accepted == ()
     assert len(agent.gate_rejects) == 1
-    assert any("already matched" in r for r in agent.gate_rejects[0].reasons)
+    assert any("held back" in r for r in agent.gate_rejects[0].reasons)
     assert len(agent.result.gate_rejects) == 1
     (decision,) = [d for d in agent.decisions if d.asked_model]
     assert decision.gate_rejected
     assert decision.status is ExceptionStatus.NEEDS_REVIEW
+
+
+def test_a_suggestion_for_review_is_gated_too() -> None:
+    def review(request: LLMRequest) -> str:
+        reply = {"action": "needs_review", "members": ["L1", "pay_1"], "diagnosis": "check"}
+        return json.dumps(reply)
+
+    _, agent = _run(_quarantined_pay_1(), review)
+    (decision,) = [d for d in agent.decisions if d.asked_model]
+    assert decision.gate_rejected
+    assert decision.proposal is None
+    assert all(e.proposed_resolution is None for e in agent.result.exceptions)
+
+
+def test_a_quarantined_rival_still_blocks_a_clean_pairing() -> None:
+    # L2 fits pay_1 as well as L1 does, but L2 is quarantined. It may be pay_1's real entry,
+    # so L1 + pay_1 is not unique.
+    rival = ledger("L2", "INV-000075", 199_900, when=at(0, 3))
+    recon = typo_inputs(extra=(rival,))
+    held = frozenset({RecordRef(kind=RecordKind.LEDGER, id="L2")})
+    recon = inputs(ledger=recon.ledger, txns=recon.txns, conflicts=held)
+    residue = Residue(recon, MatchConfig(), set())
+    (l1,) = residue.orders_for(recon.ledger_by_id["L1"])
+    assert not residue.unique(l1)
+    (l2,) = residue.orders_for(rival)
+    assert any("quarantined" in b for b in l2.blockers)
+    _, agent = _run(recon, oracle())
+    assert agent.accepted == ()
+
+
+def test_the_ledgers_explicit_order_id_wins() -> None:
+    # L1 names order_9, so pay_1 (order_1) is not its order whatever the receipts say.
+    recon = typo_inputs()
+    named = ledger("L1", "INV-000874", 199_900, when=at(), order_id="order_9")
+    recon = inputs(ledger=(named, *recon.ledger[1:]), txns=recon.txns)
+    assert Residue(recon, MatchConfig(), set()).orders_for(named) == []
+    _, agent = _run(recon, proposes(["L1", "pay_1"]))
+    assert agent.accepted == ()
+
+
+def test_another_entry_naming_the_order_blocks_the_pairing() -> None:
+    # L5 names order_1 explicitly (with the wrong amount, so the matcher can't take it).
+    claim = ledger("L5", "INV-000999", 150_000, when=at(0, 1), order_id="order_1")
+    recon = typo_inputs(extra=(claim,))
+    residue = Residue(recon, MatchConfig(), set())
+    (candidate,) = residue.orders_for(recon.ledger_by_id["L1"])
+    assert any("named by ledger entries ['L5']" in b for b in candidate.blockers)
+    assert all(c.entry.id != "L1" for c in residue.unique_pairs())
+    _, agent = _run(recon, oracle())
+    assert agent.accepted == ()
+
+
+def test_a_fee_anomaly_is_never_auto_resolved() -> None:
+    recon = typo_inputs()
+    odd_fee = payment(
+        "pay_1", 199_900, order_id="order_1", receipt="INV-000074", when=at(0, 9), fee=(3_998, 0)
+    )
+    recon = inputs(ledger=recon.ledger, txns=(odd_fee, *recon.txns[1:]))
+    (candidate,) = Residue(recon, MatchConfig(), set()).orders_for(recon.ledger_by_id["L1"])
+    assert candidate.blockers, "the fee anomaly blocks auto-resolution"
+    _, agent = _run(recon, oracle())
+    assert agent.accepted == ()
+    (decision,) = [d for d in agent.decisions if d.asked_model]
+    assert decision.status is ExceptionStatus.NEEDS_REVIEW
+    assert any("fee" in r.lower() for r in decision.reasons)
+
+
+def test_the_payment_window_is_exact_not_rounded() -> None:
+    late = payment(
+        "pay_1",
+        199_900,
+        order_id="order_1",
+        receipt="INV-000074",
+        when=at(0, 60) + timedelta(seconds=59),
+    )
+    recon = typo_inputs()
+    recon = inputs(ledger=recon.ledger, txns=(late, *recon.txns[1:]))
+    assert Residue(recon, MatchConfig(), set()).orders_for(recon.ledger_by_id["L1"]) == []
 
 
 def test_made_up_record_ids_go_to_review() -> None:
@@ -234,6 +352,37 @@ def test_run_budget_leaves_clusters_unresolved() -> None:
     assert agent.budget_exhausted == 1
     statuses = {e.status for e in agent.result.exceptions}
     assert ExceptionStatus.UNRESOLVED in statuses
+    assert not any(d.asked_model for d in agent.decisions), "no request was made"
+
+
+def test_the_budget_counts_the_retry() -> None:
+    replies = iter(["not json", None])
+    right = oracle()
+
+    def answer(request: LLMRequest) -> str:
+        reply = next(replies)
+        return reply if reply is not None else right(request)
+
+    _, agent = _run(typo_inputs(), answer, AgentPolicy(max_llm_calls=1))
+    assert agent.accepted == ()
+    assert agent.budget_exhausted == 1
+    assert agent.llm is not None
+    assert agent.llm.fresh == 1
+
+
+def test_the_extended_run_has_its_own_id(tmp_path: Path) -> None:
+    result, agent = _run(typo_inputs(), oracle())
+    assert agent.base_run_id == result.run_id
+    assert agent.result.base_run_id == result.run_id
+    assert agent.result.run_id != result.run_id
+    _, again = _run(typo_inputs(), oracle())
+    assert again.result.run_id == agent.result.run_id
+    _, down = _run(typo_inputs(), None)
+    assert down.result.run_id not in (result.run_id, agent.result.run_id)
+    store = SqliteStore(tmp_path / "runs.db")
+    for run in (result, agent.result, down.result):
+        store.save_run(run)
+    assert len(store.list_runs()) == 3
 
 
 def test_without_a_client_everything_goes_to_review() -> None:
@@ -293,6 +442,46 @@ def test_model_down_keeps_deterministic_matches_and_marks_the_residue(
     check_coverage(recon, agent.result, truth)  # type: ignore[arg-type]
 
 
+def test_after_an_outage_every_later_case_is_marked() -> None:
+    # L9 has no candidate at all, and its case comes after L1's, which fails.
+    orphan = ledger("L9", "INV-000999", 77_700, when=at(3))
+    recon = typo_inputs(extra=(orphan,))
+    agent = run_agent(recon, run_matcher(recon), LLMClient(DownProvider()))
+    (l9,) = [e for e in agent.result.exceptions if e.records[0].id == "L9"]
+    assert l9.diagnosis.endswith("(agent unavailable)")
+
+
+def test_a_reply_cut_off_mid_stream_is_an_outage() -> None:
+    class CutOff(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b'{"message": {"con')
+            self.wfile.flush()
+            self.close_connection = True
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), CutOff)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host = f"http://127.0.0.1:{server.server_address[1]}"
+        recon = typo_inputs()
+        result = run_matcher(recon)
+        agent = run_agent(recon, result, LLMClient(OllamaProvider(host=host, timeout_s=5)))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert not agent.available
+    assert agent.result.accepted == result.accepted
+    assert all(e.status is ExceptionStatus.NEEDS_REVIEW for e in agent.result.exceptions)
+
+
 def test_agent_on_generated_data_accepts_only_true_matches(
     hard_small: tuple[ReconInputs, MatchResult, object],
 ) -> None:
@@ -334,6 +523,34 @@ def test_eval_adds_the_agent_as_an_ablation_step() -> None:
     assert "## Agent" in text
     assert AGENT_STEP in text
     assert "scripted:scripted" in text
+
+
+def test_no_auto_resolutions_has_no_false_accept_rate() -> None:
+    setup = AgentSetup(LLMClient(DownProvider()))
+    run = run_dataset("hard", 0, 200, agent=setup)
+    assert run.agent is not None
+    assert run.agent.auto_resolved == 0
+    assert run.agent.false_accept_rate_bps is None
+    assert run.agent.needs_review > 0, "triaged and outage clusters count as left for review"
+    report = Report(
+        report_id="eval_test",
+        generated_at="now",
+        versions=versions(setup),
+        match_config_hash="x" * 64,
+        match_config={},
+        presets=("hard",),
+        seeds=(0,),
+        n_orders=200,
+        machine=machine(),
+        runs=(run,),
+    )
+    summary = preset_summary([run])
+    assert "agent_false_accept_rate_bps" not in summary
+    assert "0 (n/a)" in render_markdown(report)
+    total_ms = run.ingest_ms + run.match_ms + run.agent_ms
+    records = sum(loop.records for loop in run.metrics.loops)
+    expected = 0 if total_ms == 0 else records * 1000 // total_ms
+    assert summary["records_per_second"] == expected, "throughput includes the agent's time"
 
 
 # -- evidence and tools --------------------------------------------------------------------

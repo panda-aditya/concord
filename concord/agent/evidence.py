@@ -12,13 +12,14 @@ can check that the evidence is unique (ADR-022).
 from collections import defaultdict
 from collections.abc import Iterable, Set
 from dataclasses import dataclass
+from datetime import timedelta
 
 from concord.match.common import ledger_ref, sort_refs
 from concord.match.config import MatchConfig
 from concord.match.gate import loop_a_date_problems
 from concord.match.inputs import ReconInputs
 from concord.match.keys import receipt_keys
-from concord.match.loop_a import OrderGroup, build_groups
+from concord.match.loop_a import OrderGroup, build_groups, ledger_order_id
 from concord.models import LedgerEntry, RecordRef
 
 
@@ -76,7 +77,12 @@ class LoopACandidate:
     group: OrderGroup
     receipt_distance: int
     gap_minutes: int
-    """First payment minus ledger entry, in minutes (negative if the payment came first)."""
+    """First payment minus ledger entry, in whole minutes rounded toward zero (negative if the
+    payment came first). For display; the window check uses the exact gap."""
+    blockers: tuple[str, ...] = ()
+    """Why this pairing can never be auto-resolved, even if it is unique: a quarantined record,
+    a fee anomaly, conflicting rows, or another ledger entry naming the order. A blocked
+    pairing still counts as a rival when checking whether another pairing is unique."""
 
     @property
     def members(self) -> tuple[RecordRef, ...]:
@@ -96,15 +102,20 @@ class Residue:
         self.inputs = inputs
         self.config = config
         self.rules = rules or EvidenceRules()
-        held = inputs.quarantined
+        # Quarantined records stay in the indexes: one may be the real partner of a clean
+        # record, so it must count as a rival. Pairings that contain one are blocked instead.
+        self.held = inputs.quarantined
         self.groups = [
             g
             for g in build_groups(inputs.txns, config)
-            if g.payments and not any(r in consumed or r in held for r in g.refs)
+            if g.payments and not any(r in consumed for r in g.refs)
         ]
-        self.entries = [
-            e for e in inputs.ledger if ledger_ref(e) not in consumed and ledger_ref(e) not in held
-        ]
+        self.entries = [e for e in inputs.ledger if ledger_ref(e) not in consumed]
+        self.order_claims: dict[str, list[str]] = defaultdict(list)
+        for e in inputs.ledger:
+            oid = ledger_order_id(e, config)
+            if oid is not None:
+                self.order_claims[oid].append(e.id)
         self.group_by_row = {t.entity_id: g for g in self.groups for t in g.rows}
         self.entry_by_id = {e.id: e for e in self.entries}
         self.groups_by_gross: dict[int, list[OrderGroup]] = defaultdict(list)
@@ -116,20 +127,40 @@ class Residue:
 
     def assess(self, entry: LedgerEntry, group: OrderGroup) -> LoopACandidate | None:
         """The pairing, if it balances, its dates fit, the receipts are close and the payment
-        came soon enough; otherwise None."""
+        came soon enough; otherwise None. A pairing that fits but must never be auto-resolved
+        comes back with `blockers`."""
         rules = self.rules
-        if entry.amount_due != group.gross or group.problems or group.receipt is None:
+        if entry.amount_due != group.gross or group.receipt is None:
+            return None
+        named = ledger_order_id(entry, self.config)
+        if named is not None and named != group.order_id:
+            # The ledger names its order explicitly; the matcher treats that as authoritative.
             return None
         gap = group.payments[0].created_at - entry.created_at
-        gap_minutes = int(gap.total_seconds() // 60)
-        if not rules.min_gap_minutes <= gap_minutes <= rules.max_gap_minutes:
+        if not (
+            timedelta(minutes=rules.min_gap_minutes)
+            <= gap
+            <= timedelta(minutes=rules.max_gap_minutes)
+        ):
             return None
+        gap_minutes = int(gap.total_seconds() / 60)
         distance = receipt_distance(entry.receipt, group.receipt, rules.max_receipt_distance)
         if distance > rules.max_receipt_distance:
             return None
         if loop_a_date_problems(entry, group.rows, self.config):
             return None
-        return LoopACandidate(entry, group, distance, gap_minutes)
+        return LoopACandidate(entry, group, distance, gap_minutes, self._blockers(entry, group))
+
+    def _blockers(self, entry: LedgerEntry, group: OrderGroup) -> tuple[str, ...]:
+        blockers = [*group.problems, *group.fee_problems]
+        held = sorted(r.id for r in (ledger_ref(entry), *group.refs) if r in self.held)
+        if held:
+            blockers.append(f"quarantined records {held}")
+        if group.order_id is not None:
+            rivals = [i for i in self.order_claims.get(group.order_id, []) if i != entry.id]
+            if rivals:
+                blockers.append(f"order {group.order_id} is named by ledger entries {rivals}")
+        return tuple(blockers)
 
     def orders_for(self, entry: LedgerEntry) -> list[LoopACandidate]:
         found = (self.assess(entry, g) for g in self.groups_by_gross.get(entry.amount_due, []))
@@ -146,11 +177,11 @@ class Residue:
         ] == [candidate.entry.id]
 
     def unique_pairs(self) -> list[LoopACandidate]:
-        """Every pairing whose two sides pick each other out, in ledger id order."""
+        """Every unblocked pairing whose two sides pick each other out, in ledger id order."""
         pairs: list[LoopACandidate] = []
         for entry in sorted(self.entries, key=lambda e: e.id):
             found = self.orders_for(entry)
-            if len(found) == 1 and self.unique(found[0]):
+            if len(found) == 1 and not found[0].blockers and self.unique(found[0]):
                 pairs.append(found[0])
         return pairs
 

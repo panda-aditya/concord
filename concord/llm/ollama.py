@@ -1,5 +1,6 @@
 """Local models through Ollama's HTTP API (`/api/chat`), with output constrained to a schema."""
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -22,6 +23,10 @@ class OllamaProvider:
     num_ctx: int = 8192
     name: str = "ollama"
 
+    @property
+    def settings(self) -> dict[str, object]:
+        return {"num_ctx": self.num_ctx}
+
     def _post(self, path: str, body: dict[str, object], timeout: float) -> dict[str, object]:
         request = urllib.request.Request(
             self.host.rstrip("/") + path,
@@ -36,7 +41,10 @@ class OllamaProvider:
             raise LLMUnavailableError(f"ollama returned HTTP {exc.code}: {detail}") from exc
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             raise LLMUnavailableError(f"ollama at {self.host} is not answering: {exc}") from exc
-        except json.JSONDecodeError as exc:
+        except http.client.HTTPException as exc:
+            # IncompleteRead and friends: the connection dropped part way through the reply.
+            raise LLMUnavailableError(f"ollama's reply was cut off: {exc!r}") from exc
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise LLMUnavailableError(f"ollama sent a reply that isn't JSON: {exc}") from exc
         if not isinstance(data, dict):
             raise LLMUnavailableError("ollama sent an unexpected reply")

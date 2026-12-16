@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 from concord.llm.client import (
+    BudgetExhaustedError,
     CallStats,
     LLMClient,
     LLMError,
@@ -15,6 +16,7 @@ from concord.llm.client import (
     LLMUnavailableError,
     Message,
     Provider,
+    RequestBudget,
     ResponseCache,
     Structured,
     ask_structured,
@@ -26,6 +28,7 @@ DEFAULT_CACHE_DIR = Path(".concord") / "llm-cache"
 
 __all__ = [
     "DEFAULT_CACHE_DIR",
+    "BudgetExhaustedError",
     "CallStats",
     "LLMClient",
     "LLMError",
@@ -34,6 +37,7 @@ __all__ = [
     "Message",
     "OllamaProvider",
     "Provider",
+    "RequestBudget",
     "ResponseCache",
     "Structured",
     "ask_structured",

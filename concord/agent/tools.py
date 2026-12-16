@@ -109,6 +109,7 @@ def candidate_json(c: LoopACandidate, residue: Residue) -> dict[str, JsonValue]:
         "receipt_edits": c.receipt_distance,
         "payment_minutes_after_ledger": c.gap_minutes,
         "only_candidate_on_both_sides": residue.unique(c),
+        "blocked_from_auto_resolution": [*c.blockers],
     }
 
 

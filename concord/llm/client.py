@@ -1,7 +1,8 @@
 """Provider interface, response cache and structured (Pydantic-validated) replies.
 
 Every request is keyed by a hash of everything that could change the answer: the provider, the
-model, the messages, the reply schema and the sampling options. Replies are cached on disk
+model, the provider's inference settings (such as the context length), the messages, the reply
+schema and the sampling options. Replies are cached on disk
 under that key, so an eval rerun makes no new calls and gets byte-identical answers, and a
 replay can refuse to call the model at all (`replay_only`).
 """
@@ -35,10 +36,11 @@ class LLMRequest:
     """Integer so the request hashes the same everywhere; 0 is greedy decoding."""
     seed: int = 0
 
-    def key(self, provider: str, model: str) -> str:
+    def key(self, provider: str, model: str, settings: dict[str, object] | None = None) -> str:
         body = {
             "provider": provider,
             "model": model,
+            "settings": settings or {},
             "messages": [[m.role, m.content] for m in self.messages],
             "schema": self.schema,
             "max_tokens": self.max_tokens,
@@ -57,12 +59,27 @@ class LLMUnavailableError(LLMError):
     """The provider could not be reached, timed out, or doesn't have the model."""
 
 
+class BudgetExhaustedError(LLMError):
+    """The caller's request budget ran out before this request was sent."""
+
+
+class RequestBudget(Protocol):
+    def spend(self) -> bool:
+        """Take one request from the budget; False if none is left."""
+        ...
+
+
 class Provider(Protocol):
     @property
     def name(self) -> str: ...
 
     @property
     def model(self) -> str: ...
+
+    @property
+    def settings(self) -> dict[str, object]:
+        """Inference settings that can change a reply (part of the cache key)."""
+        ...
 
     def complete(self, request: LLMRequest) -> str:
         """The model's raw reply text. Raises `LLMUnavailableError` if it can't answer."""
@@ -119,7 +136,7 @@ class LLMClient:
         return f"{self.provider.name}:{self.provider.model}"
 
     def complete(self, request: LLMRequest) -> str:
-        key = request.key(self.provider.name, self.provider.model)
+        key = request.key(self.provider.name, self.provider.model, self.provider.settings)
         if self.cache is not None:
             hit = self.cache.get(key)
             if hit is not None:
@@ -164,14 +181,18 @@ def ask_structured[T: BaseModel](
     messages: Sequence[Message],
     model: type[T],
     max_tokens: int = 512,
+    budget: RequestBudget | None = None,
 ) -> Structured[T]:
     """Ask for a reply matching `model`. An invalid reply gets one retry that quotes the
     validation error; a second invalid reply gives `value=None`. `LLMUnavailableError` propagates,
-    so the caller can stop asking for the rest of the run."""
+    so the caller can stop asking for the rest of the run. Each request, the retry and cache hits
+    included, is charged to `budget` first; `BudgetExhaustedError` if it is empty."""
     schema = schema_of(model)
     history = list(messages)
     errors: list[str] = []
     for attempt in (1, 2):
+        if budget is not None and not budget.spend():
+            raise BudgetExhaustedError("request budget used up")
         request = LLMRequest(messages=tuple(history), schema=schema, max_tokens=max_tokens)
         reply = client.complete(request)
         try:

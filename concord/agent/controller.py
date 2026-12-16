@@ -32,7 +32,13 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from concord.agent.evidence import Residue
 from concord.agent.policy import AgentPolicy, judge
 from concord.agent.tools import TOOL_HELP, TOOL_NAMES, Tools, candidate_json, describe
-from concord.llm import LLMClient, LLMUnavailableError, Message, ask_structured
+from concord.llm import (
+    BudgetExhaustedError,
+    LLMClient,
+    LLMUnavailableError,
+    Message,
+    ask_structured,
+)
 from concord.match import gate
 from concord.match.common import sort_refs
 from concord.match.config import ALL_STAGES, MatchConfig
@@ -51,7 +57,7 @@ from concord.models import (
     Stage,
 )
 
-AGENT_VERSION = "1"
+AGENT_VERSION = "2"
 """Bumped whenever the prompt, the tools' output or the policy changes what the agent does."""
 
 
@@ -97,6 +103,9 @@ class AgentDecision(BaseModel):
     """The deterministic evidence had a unique, paid pairing here, but the model asked for
     review instead. Counted so the cost of the model's veto is visible."""
     pass_no: int = 1
+    note: str = ""
+    """Set when the model didn't diagnose the cluster: why (for example "agent unavailable").
+    Appended to each exception's own diagnosis."""
     steps: tuple[AgentStep, ...] = ()
 
 
@@ -117,6 +126,8 @@ class AgentRun(BaseModel):
 
     agent_version: str
     policy_hash: str
+    base_run_id: str
+    """The matcher run the agent worked on. `result.run_id` is the extended run's own id."""
     result: MatchResult
     """The matcher's result with the agent's matches added, exceptions recomputed from what's
     left, and each exception's status, diagnosis and proposal filled in."""
@@ -226,18 +237,40 @@ def _with_note(cluster: _Cluster, note: str) -> str:
     return f"{diagnosis} ({note})" if diagnosis else note
 
 
+def _outside_cluster(proposal: MatchProposal, cluster: _Cluster, residue: Residue) -> list[str]:
+    """Members of `proposal` that don't belong to this case. A Loop A proposal may only use the
+    cluster's records and its candidates' records; a Loop B one must be in the cluster's loop
+    and include one of its records. So a decision on one case can't accept another case's
+    pairing, or override the model's veto on it."""
+    if proposal.loop is not cluster.loop:
+        return [f"loop {proposal.loop.value} proposal for a loop {cluster.loop.value} case"]
+    if proposal.loop is Loop.A:
+        allowed = set(cluster.records)
+        for c in residue.candidates_near(cluster.records):
+            allowed.update(c.members)
+        return sorted(r.id for r in proposal.members if r not in allowed)
+    if not set(proposal.members) & set(cluster.records):
+        return sorted(r.id for r in proposal.members)
+    return []
+
+
 def _compact(value: JsonValue) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
 
 
 class _Budget:
+    """Model requests left in this run. Every request counts: retries and cache hits too, so a
+    run stops at the same place whether or not its replies were cached."""
+
     def __init__(self, limit: int) -> None:
         self.left = limit
+        self.spent = 0
 
     def spend(self) -> bool:
         if self.left <= 0:
             return False
         self.left -= 1
+        self.spent += 1
         return True
 
 
@@ -288,6 +321,7 @@ class Controller:
             categories=cluster.categories,
             status=status,
             diagnosis=_with_note(cluster, note),
+            note=note,
         )
 
     def _needs_model(self, cluster: _Cluster, residue: Residue) -> bool:
@@ -299,21 +333,22 @@ class Controller:
         self, cluster: _Cluster, tools: Tools, pass_no: int
     ) -> tuple[AgentDecision, MatchProposal | None]:
         """The decision for one cluster, and the proposal to accept if it was auto-resolved."""
-        if not self._needs_model(cluster, tools.residue):
-            return self._deterministic(
-                cluster, "no candidate resolution found", ExceptionStatus.NEEDS_REVIEW
-            ), None
         if self.client is None or not self.available:
             return self._deterministic(
                 cluster, "agent unavailable", ExceptionStatus.NEEDS_REVIEW
             ), None
+        if not self._needs_model(cluster, tools.residue):
+            return self._deterministic(
+                cluster, "no candidate resolution found", ExceptionStatus.NEEDS_REVIEW
+            ), None
         client: LLMClient = self.client
 
         steps: list[AgentStep] = []
+        spent_before = self.budget.spent
         unique_paid = [
             c
             for c in tools.residue.candidates_near(cluster.records)
-            if tools.residue.unique(c) and c.entry.status is LedgerStatus.PAID
+            if not c.blockers and tools.residue.unique(c) and c.entry.status is LedgerStatus.PAID
         ]
         messages = [
             Message("system", SYSTEM_PROMPT),
@@ -329,6 +364,7 @@ class Controller:
             reasons: tuple[str, ...] = (),
             gate_rejected: bool = False,
             declined: bool = False,
+            note: str = "",
         ) -> AgentDecision:
             return AgentDecision(
                 trace_id=cluster.id,
@@ -339,28 +375,32 @@ class Controller:
                 diagnosis=diagnosis,
                 proposal=proposal,
                 reasons=reasons,
-                asked_model=True,
+                asked_model=self.budget.spent > spent_before,
                 turns=turns,
                 tool_calls=tool_calls,
                 gate_rejected=gate_rejected,
                 declined_unique=declined,
                 pass_no=pass_no,
+                note=note,
                 steps=tuple(steps),
             )
 
         while turns < self.policy.max_turns:
-            if not self.budget.spend():
-                self.budget_exhausted += 1
-                note = "the agent's budget for this run was used up before this cluster"
-                return made(ExceptionStatus.UNRESOLVED, note), None
             turns += 1
             try:
-                answer = ask_structured(client, messages, AgentReply, self.policy.max_reply_tokens)
+                answer = ask_structured(
+                    client, messages, AgentReply, self.policy.max_reply_tokens, self.budget
+                )
+            except BudgetExhaustedError:
+                self.budget_exhausted += 1
+                note = "the agent's request budget for this run was used up"
+                return made(ExceptionStatus.UNRESOLVED, _with_note(cluster, note), note=note), None
             except LLMUnavailableError as exc:
                 self.available = False
                 steps.append(AgentStep(kind="model", detail={"error": str(exc)[:300]}))
+                note = "agent unavailable"
                 return made(
-                    ExceptionStatus.NEEDS_REVIEW, _with_note(cluster, "agent unavailable")
+                    ExceptionStatus.NEEDS_REVIEW, _with_note(cluster, note), note=note
                 ), None
             reply = answer.value
             if reply is None:
@@ -387,16 +427,18 @@ class Controller:
                 messages.append(Message("user", "Tool result:\n" + _compact(output)))
                 continue
 
-            proposal, problem = self._proposal(reply, tools)
-            if reply.action == "needs_review" or proposal is None:
+            proposal, problem = self._proposal(reply, cluster, tools)
+            declined = bool(unique_paid) and reply.action == "needs_review"
+            if proposal is None:
                 return made(
                     ExceptionStatus.NEEDS_REVIEW,
                     reply.diagnosis or "the agent asked for review",
-                    proposal=proposal,
                     reasons=(problem,) if problem else (),
-                    declined=bool(unique_paid) and reply.action == "needs_review",
+                    declined=declined,
                 ), None
 
+            # Every proposal is gated, a suggestion for review too: a reviewer is never shown
+            # a pairing that breaks an invariant.
             verdict = gate.check(proposal, self.inputs, tools.consumed, self.config)
             steps.append(
                 AgentStep(
@@ -418,6 +460,14 @@ class Controller:
                     reply.diagnosis or "the agent's proposal failed the gate",
                     reasons=("gate rejected the agent's proposal: " + "; ".join(reasons),),
                     gate_rejected=True,
+                    declined=declined,
+                ), None
+            if reply.action == "needs_review":
+                return made(
+                    ExceptionStatus.NEEDS_REVIEW,
+                    reply.diagnosis or "the agent asked for review",
+                    proposal=proposal,
+                    declined=declined,
                 ), None
 
             outcome = judge(proposal, reply.confidence_bps, tools.residue, self.policy)
@@ -439,9 +489,11 @@ class Controller:
 
         self.budget_exhausted += 1
         note = f"no answer within {self.policy.max_turns} turns"
-        return made(ExceptionStatus.UNRESOLVED, note), None
+        return made(ExceptionStatus.UNRESOLVED, _with_note(cluster, note), note=note), None
 
-    def _proposal(self, reply: AgentReply, tools: Tools) -> tuple[MatchProposal | None, str | None]:
+    def _proposal(
+        self, reply: AgentReply, cluster: _Cluster, tools: Tools
+    ) -> tuple[MatchProposal | None, str | None]:
         if not reply.members:
             return None, "no members given" if reply.action == "propose_match" else None
         refs, unknown = tools.parse_ids(reply.members)
@@ -450,6 +502,9 @@ class Controller:
         made = tools.proposal_for(refs)
         if isinstance(made, str):
             return None, made
+        outside = _outside_cluster(made, cluster, tools.residue)
+        if outside:
+            return None, f"the agent named records outside this case: {outside}"
         evidence: dict[str, JsonValue] = {"diagnosis": reply.diagnosis[:600]}
         return made.model_copy(
             update={
@@ -525,10 +580,12 @@ class Controller:
                 "status": decision.status,
                 "agent_trace_id": decision.trace_id,
             }
-            if decision.asked_model and decision.diagnosis:
+            if decision.note:
+                update["diagnosis"] = (
+                    f"{exc.diagnosis} ({decision.note})" if exc.diagnosis else decision.note
+                )
+            elif decision.asked_model and decision.diagnosis:
                 update["diagnosis"] = decision.diagnosis
-            elif decision.diagnosis.endswith("(agent unavailable)"):
-                update["diagnosis"] = f"{exc.diagnosis} (agent unavailable)"
             if decision.proposal is not None and set(decision.proposal.members) & set(exc.records):
                 update["proposed_resolution"] = decision.proposal
             exceptions.append(exc.model_copy(update=update))
@@ -551,13 +608,21 @@ class Controller:
         )
         rejects = {r.proposal.id: r for r in result.gate_rejects}
         rejects.update(self.gate_rejects)
-        final = result.model_copy(
+        extended = result.model_copy(
             update={
+                "base_run_id": result.run_id,
                 "accepted": tuple(all_accepted),
                 "exceptions": tuple(exceptions),
                 "gate_rejects": tuple(rejects[k] for k in sorted(rejects)),
                 "funnel": funnel,
             }
+        )
+        model = self.client.model if self.client is not None else "none"
+        material = "|".join(
+            (AGENT_VERSION, self.policy.policy_hash(), model, extended.model_dump_json())
+        )
+        final = extended.model_copy(
+            update={"run_id": "run_" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]}
         )
         stats = self.client.stats if self.client is not None else None
         usage = (
@@ -578,6 +643,7 @@ class Controller:
         return AgentRun(
             agent_version=AGENT_VERSION,
             policy_hash=self.policy.policy_hash(),
+            base_run_id=result.run_id,
             result=final,
             decisions=tuple(every[k] for k in sorted(every)),
             accepted=tuple(sorted(accepted, key=lambda p: p.id)),

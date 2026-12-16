@@ -140,7 +140,7 @@ def by_preset(report: Report) -> dict[str, list[DatasetRun]]:
 def preset_summary(runs: Sequence[DatasetRun]) -> dict[str, int]:
     """Pooled headline numbers for one preset, as integers (bps, paise, counts)."""
     records = _both(runs, "records")
-    elapsed = sum(r.ingest_ms + r.match_ms for r in runs)
+    elapsed = sum(r.ingest_ms + r.match_ms + r.agent_ms for r in runs)
     return {
         "datasets": len(runs),
         "records": records,
@@ -178,6 +178,11 @@ def preset_summary(runs: Sequence[DatasetRun]) -> dict[str, int]:
     }
 
 
+def _false_rate(summary: dict[str, int]) -> str:
+    rate = summary.get("agent_false_accept_rate_bps")
+    return "n/a" if rate is None else _pct(rate)
+
+
 def _agent_summary(runs: Sequence[DatasetRun]) -> dict[str, int]:
     agents = [r.agent for r in runs if r.agent is not None]
     if not agents:
@@ -191,7 +196,8 @@ def _agent_summary(runs: Sequence[DatasetRun]) -> dict[str, int]:
         "agent_asked_model": asked,
         "agent_auto_resolved": resolved,
         "agent_false_accepts": false,
-        "agent_false_accept_rate_bps": bps(false, resolved),
+        # Omitted when nothing was auto-resolved: 0/0 is not a rate.
+        **({"agent_false_accept_rate_bps": bps(false, resolved)} if resolved else {}),
         "agent_gate_rejects": sum(a.gate_rejects for a in agents),
         "agent_declined_unique": sum(a.declined_unique for a in agents),
         "agent_needs_review": sum(a.needs_review for a in agents),
@@ -618,7 +624,7 @@ def _render_agent(
         add(
             f"| {preset} | {s['agent_clusters']:,} | {s['agent_asked_model']:,} | "
             f"{s['agent_auto_resolved']:,} | {s['agent_false_accepts']} "
-            f"({_pct(s['agent_false_accept_rate_bps'])}) | {s['agent_gate_rejects']} | "
+            f"({_false_rate(s)}) | {s['agent_gate_rejects']} | "
             f"{s['agent_declined_unique']} | {s['agent_needs_review']:,} | "
             f"{s['agent_unresolved_budget']} | {s['agent_invalid_replies']} | "
             f"{s['agent_mean_steps_x100'] / 100:.2f} | "

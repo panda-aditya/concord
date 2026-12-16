@@ -431,7 +431,8 @@ class AgentMetrics(_Frozen):
     """Clusters with a unique, paid pairing in the deterministic evidence where the model asked
     for review instead."""
     needs_review: int
-    """Clusters the model looked at and left for a human (gate or policy said no, or it asked)."""
+    """Clusters left for a human: by triage (no candidate, or the model unavailable) or after
+    the model looked (gate or policy said no, or it asked)."""
     unresolved_budget: int
     invalid_replies: int
     turns: int
@@ -441,7 +442,10 @@ class AgentMetrics(_Frozen):
     passes: int
 
     @property
-    def false_accept_rate_bps(self) -> int:
+    def false_accept_rate_bps(self) -> int | None:
+        """False accepts over auto-resolutions; None when there were none (0/0 is not a rate)."""
+        if self.auto_resolved == 0:
+            return None
         return bps(self.false_accepts, self.auto_resolved)
 
     @property
@@ -464,7 +468,7 @@ def agent_metrics(run: "AgentRun", truth: Truth) -> AgentMetrics:
         false_accepts=sum(1 for p in run.accepted if frozenset(p.members) not in true_groups),
         gate_rejects=len(run.gate_rejects),
         declined_unique=sum(1 for d in asked if d.declined_unique),
-        needs_review=sum(1 for d in asked if d.status is ExceptionStatus.NEEDS_REVIEW),
+        needs_review=sum(1 for d in run.decisions if d.status is ExceptionStatus.NEEDS_REVIEW),
         unresolved_budget=run.budget_exhausted,
         invalid_replies=run.llm.invalid if run.llm is not None else 0,
         turns=sum(d.turns for d in asked),

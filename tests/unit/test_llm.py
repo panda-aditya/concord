@@ -1,6 +1,7 @@
 """LLM layer: request keys, the reply cache, replay-only mode, structured replies, outages."""
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,29 @@ def test_request_key_is_stable_and_covers_what_changes_the_answer() -> None:
     assert a.key("ollama", "m") != a.key("ollama", "other")
     assert a.key("ollama", "m") != _request("hello!").key("ollama", "m")
     assert a.key("ollama", "m") != LLMRequest(a.messages, a.schema, seed=1).key("ollama", "m")
+
+
+def test_provider_settings_are_part_of_the_cache_key(tmp_path: Path) -> None:
+    small, large = OllamaProvider(num_ctx=4096), OllamaProvider(num_ctx=8192)
+    request = _request()
+    assert request.key("ollama", "m", small.settings) != request.key("ollama", "m", large.settings)
+
+    @dataclass
+    class Sized:
+        num_ctx: int
+        name: str = "sized"
+        model: str = "m"
+
+        @property
+        def settings(self) -> dict[str, object]:
+            return {"num_ctx": self.num_ctx}
+
+        def complete(self, request: LLMRequest) -> str:
+            return f"ctx {self.num_ctx}"
+
+    cache = ResponseCache(tmp_path)
+    assert LLMClient(Sized(4096), cache).complete(request) == "ctx 4096"
+    assert LLMClient(Sized(8192), cache).complete(request) == "ctx 8192"
 
 
 def test_client_caches_replies_by_request(tmp_path: Path) -> None:

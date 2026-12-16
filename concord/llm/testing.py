@@ -15,6 +15,10 @@ class ScriptedProvider:
     name: str = "scripted"
     requests: list[LLMRequest] = field(default_factory=list[LLMRequest])
 
+    @property
+    def settings(self) -> dict[str, object]:
+        return {}
+
     def complete(self, request: LLMRequest) -> str:
         self.requests.append(request)
         return self.answer(request)
@@ -27,6 +31,10 @@ class DownProvider:
     model: str = "down"
     name: str = "down"
     calls: int = 0
+
+    @property
+    def settings(self) -> dict[str, object]:
+        return {}
 
     def complete(self, request: LLMRequest) -> str:
         self.calls += 1

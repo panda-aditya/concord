@@ -64,6 +64,9 @@ class MatchResult(BaseModel):
     funnel: tuple[StageCount, ...]
     record_counts: dict[str, int]
     """Records per source, after dedupe."""
+    base_run_id: str | None = None
+    """Set when the agent extended a matcher run: that matcher run's id. The extended run has
+    its own `run_id`, because its content differs."""
     ingest_issues: tuple[str, ...] = ()
     """Rows ingest couldn't read (malformed, zero or negative amounts, conflicting duplicates),
     so a reviewer sees what never reached the matcher."""
