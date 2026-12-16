@@ -132,3 +132,17 @@ A delta that breaks an identity is either explained by linked records or a propo
 - Indian bank narrations for settlement credits usually carry a rail prefix (`NEFT`, `IMPS`, `RTGS`) and the UTR, for example `NEFT-UTIBR52026121512345678-RAZORPAY SOFTWARE PVT LTD`. Formats vary by bank, are truncated, and change case.
 - Razorpay settlement UTRs in samples look like `1568176960vxp0rj` (digits plus lowercase). Bank-side references can differ in format from Razorpay's; the narration parser extracts candidate tokens and S1/S2 compare them after normalisation.
 - The value date can lag the settlement date by 0–3 days, more across bank holidays.
+
+## Input formats (Phase 1)
+
+| Source | Adapter | Format |
+|---|---|---|
+| Ledger | `concord.ingest.ledger` | CSV `id, receipt, customer_ref, amount_due, created_at, status` plus extra columns kept in `meta`; or a JSON array with the same fields. `amount_due` in rupees (`1499.00`), parsed exactly. `created_at` ISO 8601; no offset means IST. |
+| Razorpay recon | `concord.ingest.razorpay_recon` | The API's JSON envelope or a bare item list. Amounts integer paise; timestamps unix seconds. Non-INR rows, float or string amounts and `tax > fee` are rejected with an issue. Unmodelled fields are kept in `raw` and written back unchanged. |
+| Bank statement | `concord.ingest.bank` | CSV `txn_date, value_date, narration, ref_no, debit, credit, balance` (configurable), dates `DD/MM/YYYY`, rupee amounts with optional Indian grouping. Only credit lines are kept; ids are `bnk_<line>` by position. |
+
+Every adapter returns an `IngestResult`: the records, the duplicates it dropped (identical, or same id with different contents, which is also an issue) with the positions of both rows, human-readable issues for rows it rejected, and a count of rows skipped on purpose (bank debits). A malformed row becomes an issue and never aborts the rest of the file. Nothing is dropped silently.
+
+### Status of the settlement invariant
+
+Phase 1 confirms the invariant against the documented samples (payment `credit = amount − fee`, refund `debit = amount`) and the hand-built fixture in `tests/fixtures/phase1/`. Confirming it against real test-mode data needs API keys and moves to Phase 7 (ADR-011).

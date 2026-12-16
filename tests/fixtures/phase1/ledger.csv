@@ -1,0 +1,5 @@
+id,receipt,customer_ref,amount_due,created_at,status,channel
+L-1001,INV-1001,CUST-77,1499.00,2026-12-15T10:00:00+05:30,paid,web
+L-1002,INV-1002,CUST-12,2500.00,2026-12-15T11:15:00+05:30,paid,app
+L-1003,INV-1003,,799.50,2026-12-15T14:40:00+05:30,paid,web
+L-1004,INV-1004,CUST-90,1200.00,2026-12-15T15:00:00+05:30,open,
