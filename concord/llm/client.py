@@ -121,15 +121,27 @@ class CallStats:
     unavailable: int = 0
 
 
+@dataclass(frozen=True)
+class Exchange:
+    """One request and what came back: the reply text, or why there was none. The audit log
+    records these, and replay answers from them."""
+
+    key: str
+    reply: str | None
+    error: str | None = None
+
+
 @dataclass
 class LLMClient:
     """A provider behind the cache. `replay_only` answers from the cache alone and treats a
-    miss as the model being unavailable."""
+    miss as the model being unavailable. Every request is appended to `transcript`, cached or
+    not, in order."""
 
     provider: Provider
     cache: ResponseCache | None = None
     replay_only: bool = False
     stats: CallStats = field(default_factory=CallStats)
+    transcript: list[Exchange] = field(default_factory=list[Exchange])
 
     @property
     def model(self) -> str:
@@ -141,16 +153,21 @@ class LLMClient:
             hit = self.cache.get(key)
             if hit is not None:
                 self.stats.cached += 1
+                self.transcript.append(Exchange(key, hit))
                 return hit
         if self.replay_only:
             self.stats.unavailable += 1
-            raise LLMUnavailableError(f"replay only, and no cached reply for request {key[:12]}")
+            error = f"replay only, and no cached reply for request {key[:12]}"
+            self.transcript.append(Exchange(key, None, error))
+            raise LLMUnavailableError(error)
         try:
             reply = self.provider.complete(request)
-        except LLMUnavailableError:
+        except LLMUnavailableError as exc:
             self.stats.unavailable += 1
+            self.transcript.append(Exchange(key, None, str(exc)[:500]))
             raise
         self.stats.fresh += 1
+        self.transcript.append(Exchange(key, reply))
         if self.cache is not None:
             self.cache.put(key, self.provider.name, self.provider.model, reply)
         return reply

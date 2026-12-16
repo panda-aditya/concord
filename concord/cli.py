@@ -5,7 +5,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from concord import __version__
-from concord.agent import AgentPolicy, run_agent
+from concord.agent import AgentPolicy, AgentRun, run_agent
+from concord.audit import INPUT_FILES, AgentSettings, record_review, record_run, replay, verify_run
 from concord.eval import baseline as ci_baseline
 from concord.eval.report import Report, report_id_for, write_report
 from concord.eval.runner import AgentSetup, DatasetRun, machine, run_all, versions
@@ -18,7 +19,7 @@ from concord.llm import (
     client_from_env,
 )
 from concord.llm.testing import DownProvider
-from concord.match import ALL_STAGES, MatchConfig, load_inputs, run_matcher
+from concord.match import ALL_STAGES, MatchConfig, inputs_from_texts, run_matcher
 from concord.models import Stage
 from concord.store import SqliteStore
 from concord.synth import (
@@ -126,14 +127,25 @@ def _match(args: argparse.Namespace) -> int:
     dataset_files = [directory.joinpath(name) for name in DATASET_FILES]
     if any(_same_file(out, f) for out in outputs for f in dataset_files):
         raise SystemExit("--db and --json must not overwrite the dataset's files")
-    inputs = load_inputs(directory)
+    texts = {name: directory.joinpath(name).read_text(encoding="utf-8") for name in INPUT_FILES}
+    inputs = inputs_from_texts(*(texts[name] for name in INPUT_FILES))
     for issue in inputs.issues:
         print(f"ingest: {issue}")
     config = MatchConfig(stages=_parse_stages(args.stages))
-    result = run_matcher(inputs, config)
+    matched = result = run_matcher(inputs, config)
     agent_line = ""
+    agent_run: AgentRun | None = None
+    settings: AgentSettings | None = None
+    client: LLMClient | None = None
     if args.agent or args.llm_down or args.llm_replay:
-        agent_run = run_agent(inputs, result, _agent_client(args), config, AgentPolicy())
+        client = _agent_client(args)
+        policy = AgentPolicy()
+        agent_run = run_agent(inputs, result, client, config, policy)
+        if client is not None:
+            provider = client.provider
+            settings = AgentSettings(
+                provider.name, provider.model, getattr(provider, "settings", {}), policy
+            )
         result = agent_run.result
         usage = agent_run.llm
         agent_line = (
@@ -179,11 +191,50 @@ def _match(args: argparse.Namespace) -> int:
             f"(ceiling {format_bps(s.ceiling_bps)}), {len(s.wrong_matches)} wrong"
         )
     if args.db is not None:
-        SqliteStore(args.db).save_run(result, label=directory.name)
-        print(f"saved to {Path(args.db).as_posix()}")
+        record_run(
+            SqliteStore(args.db),
+            texts,
+            config,
+            matched,
+            agent_run,
+            settings,
+            client.transcript if client is not None else (),
+            label=directory.name,
+        )
+        print(f"saved to {Path(args.db).as_posix()} with its audit log")
     if args.json is not None:
         Path(args.json).write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
         print(f"wrote {Path(args.json).as_posix()}")
+    return 0
+
+
+def _replay(args: argparse.Namespace) -> int:
+    store = SqliteStore(args.db)
+    report = verify_run(store, args.run_id) if args.verify_only else replay(store, args.run_id)
+    what = "chain" if args.verify_only else "replay"
+    if report.ok:
+        detail = "" if args.verify_only else f", {report.compared} rebuilt and byte-identical"
+        print(f"{report.run_id}: {what} ok ({report.events} events{detail})")
+        return 0
+    print(f"{report.run_id}: {what} FAILED")
+    for problem in report.problems:
+        print(f"  {problem}")
+    return 1
+
+
+def _review(args: argparse.Namespace) -> int:
+    try:
+        record_review(
+            SqliteStore(args.db),
+            args.run_id,
+            args.exception_id,
+            args.decision,
+            reviewer=args.reviewer,
+            note=args.note,
+        )
+    except (KeyError, ValueError) as exc:
+        raise SystemExit(str(exc)) from None
+    print(f"recorded: {args.reviewer} {args.decision}ed {args.exception_id} in {args.run_id}")
     return 0
 
 
@@ -307,6 +358,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_agent_flags(ev)
     ev.set_defaults(handler=_eval)
+
+    rep = sub.add_parser(
+        "replay", help="rebuild a recorded run from its audit log and check it's byte-identical"
+    )
+    rep.add_argument("run_id")
+    rep.add_argument("--db", type=Path, required=True, help="SQLite results store")
+    rep.add_argument(
+        "--verify-only", action="store_true", help="check the hash chain without rerunning"
+    )
+    rep.set_defaults(handler=_replay)
+
+    ver = sub.add_parser("verify", help="check a recorded run's audit hash chain")
+    ver.add_argument("run_id")
+    ver.add_argument("--db", type=Path, required=True, help="SQLite results store")
+    ver.set_defaults(handler=_replay, verify_only=True)
+
+    review = sub.add_parser(
+        "review", help="record a human decision on an exception (an audit event; nothing moves)"
+    )
+    review.add_argument("run_id")
+    review.add_argument("exception_id")
+    review.add_argument("decision", choices=["accept", "reject"])
+    review.add_argument("--reviewer", required=True, help="who decided")
+    review.add_argument("--note", default="")
+    review.add_argument("--db", type=Path, required=True, help="SQLite results store")
+    review.set_defaults(handler=_review)
 
     gate = sub.add_parser("eval-baseline", help="check (or --update) the CI regression baseline")
     gate.add_argument("--file", type=Path, default=Path("eval/baseline.json"))
