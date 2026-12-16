@@ -42,6 +42,8 @@ uv sync
 uv run pytest
 uv run concord make-dataset --preset realistic --n 5000   # writes data/realistic-s0-n5000/
 uv run concord match data/realistic-s0-n5000 --db data/concord.db   # match, score against truth.json, store
+uv run concord replay <run_id> --db data/concord.db   # rebuild the run from its audit log, byte for byte
+uv run concord verify <run_id> --db data/concord.db   # check the audit hash chain only
 uv run concord eval --seeds 100-104 --n 2000   # full report in reports/<id>/report.md
 uv run concord eval-baseline                  # the CI regression gate
 uv run uvicorn concord.api.app:app --reload   # http://localhost:8000/health

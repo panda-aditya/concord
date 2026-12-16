@@ -56,7 +56,7 @@ Concord ingests three sources, matches them with a deterministic pipeline, hands
    The gate is the only path to acceptance for both the deterministic stages and the agent.
 4. **Residue** (records left after S3, plus ambiguous S3 cases) is clustered into exceptions and passed to the agent.
 5. **Agent policy** auto-resolves only when the gate passes, the evidence is unique, and confidence ≥ threshold. Otherwise `NEEDS_REVIEW` with a diagnosis, or `UNRESOLVED` when the budget runs out. If the LLM is down, the residue is marked `NEEDS_REVIEW (agent unavailable)` and the run still completes.
-6. **Audit** receives an event for every stage decision, tool call, LLM prompt hash and response, gate verdict and human action. Replay rebuilds results from the log plus cached LLM responses and asserts byte equality.
+6. **Audit** receives an event for every stage decision, tool call, LLM prompt hash and response, gate verdict and human action. Replay rebuilds a run from the log alone (its input files are stored as blobs and the model's replies are logged events) and asserts byte equality (ADR-023).
 
 ## Determinism
 
