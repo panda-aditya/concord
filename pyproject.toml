@@ -40,6 +40,8 @@ extend-exclude = ["web"]
 select = [
     "E", "W", "F", "I", "B", "UP", "SIM", "RUF", "N", "C4", "PTH", "DTZ", "T20", "PT",
 ]
+# Typographic characters used on purpose in report text and docstrings.
+allowed-confusables = ["–", "×"]
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/*" = ["T20"]

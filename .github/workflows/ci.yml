@@ -31,6 +31,8 @@ jobs:
         run: uv run pyright
       - name: Tests
         run: uv run pytest -m "not slow"
+      - name: Eval regression gate
+        run: uv run concord eval-baseline
 
   web:
     name: Web (lint, build)

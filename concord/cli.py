@@ -1,9 +1,13 @@
 """Command-line entry point."""
 
 import argparse
+from datetime import UTC, datetime
 from pathlib import Path
 
 from concord import __version__
+from concord.eval import baseline as ci_baseline
+from concord.eval.report import Report, report_id_for, write_report
+from concord.eval.runner import DatasetRun, machine, run_all, versions
 from concord.eval.score import format_bps, score
 from concord.match import ALL_STAGES, MatchConfig, load_inputs, run_matcher
 from concord.models import Stage
@@ -119,6 +123,86 @@ def _match(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_seeds(text: str) -> tuple[int, ...]:
+    """`100-104` or `0,1,5` (or a mix) -> the seeds, in the order given, without repeats."""
+    seeds: list[int] = []
+    try:
+        for part in (p.strip() for p in text.split(",")):
+            if not part:
+                continue
+            if "-" in part.lstrip("-"):
+                lo, hi = part.split("-", 1)
+                first, last = int(lo), int(hi)
+                if last < first:
+                    raise ValueError(part)
+                seeds.extend(range(first, last + 1))
+            else:
+                seeds.append(int(part))
+    except ValueError:
+        raise SystemExit("--seeds takes seeds like 100-104 or 0,1,2") from None
+    if not seeds or any(s < 0 for s in seeds):
+        raise SystemExit("--seeds takes seeds like 100-104 or 0,1,2")
+    return tuple(dict.fromkeys(seeds))
+
+
+def _eval(args: argparse.Namespace) -> int:
+    presets = tuple(dict.fromkeys(p.strip() for p in str(args.presets).split(",") if p.strip()))
+    unknown = [p for p in presets if p not in PRESETS]
+    if unknown or not presets:
+        raise SystemExit(f"--presets takes a comma-separated list of {sorted(PRESETS)}")
+    seeds = _parse_seeds(args.seeds)
+    n: int = args.n
+    if n < 1:
+        raise SystemExit("--n must be at least 1")
+    config = MatchConfig()
+    vers = versions()
+    report_id = report_id_for(presets, seeds, n, config.config_hash(), vers)
+    out: Path = args.out or Path("reports") / report_id
+
+    def progress(run: DatasetRun) -> None:
+        m = run.metrics
+        print(
+            f"{run.preset} seed {run.seed}: precision {format_bps(m.precision_bps)}, "
+            f"match rate {format_bps(m.match_rate_bps)}, {len(m.wrong_matches)} wrong, "
+            f"{run.match_ms:,} ms",
+            flush=True,
+        )
+
+    runs = run_all(presets, seeds, n, config, progress=progress)
+    report = Report(
+        report_id=report_id,
+        generated_at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+        versions=vers,
+        match_config_hash=config.config_hash(),
+        match_config=config.model_dump(mode="json"),
+        presets=presets,
+        seeds=seeds,
+        n_orders=n,
+        machine=machine(),
+        runs=tuple(runs),
+    )
+    for path in write_report(report, out, max_rows=args.max_rows):
+        print(path.as_posix())
+    return 0
+
+
+def _eval_baseline(args: argparse.Namespace) -> int:
+    path: Path = args.file
+    current = ci_baseline.measure()
+    if args.update:
+        ci_baseline.save(current, path)
+        print(f"wrote {path.as_posix()}")
+        return 0
+    if not path.exists():
+        print(f"no baseline at {path.as_posix()}; create one with --update")
+        return 1
+    ok, lines = ci_baseline.compare(current, ci_baseline.load(path))
+    for line in lines:
+        print(line)
+    print("regression gate passed" if ok else "regression gate FAILED")
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="concord", description="Concord reconciliation.")
     parser.add_argument("--version", action="version", version=f"concord {__version__}")
@@ -137,6 +221,21 @@ def build_parser() -> argparse.ArgumentParser:
     match.add_argument("--db", type=Path, default=None, help="SQLite results store to save to")
     match.add_argument("--json", type=Path, default=None, help="write the full result as JSON")
     match.set_defaults(handler=_match)
+
+    ev = sub.add_parser("eval", help="score the matcher on generated datasets and write a report")
+    ev.add_argument("--presets", default="easy,realistic,hard,adversarial")
+    ev.add_argument("--seeds", default="100-104", help="e.g. 100-104 or 0,1,2 (held-out: 100+)")
+    ev.add_argument("--n", type=int, default=2000, help="orders per dataset")
+    ev.add_argument("--out", type=Path, default=None, help="output directory")
+    ev.add_argument(
+        "--max-rows", type=int, default=200, help="unresolved exceptions shown in report.md"
+    )
+    ev.set_defaults(handler=_eval)
+
+    gate = sub.add_parser("eval-baseline", help="check (or --update) the CI regression baseline")
+    gate.add_argument("--file", type=Path, default=Path("eval/baseline.json"))
+    gate.add_argument("--update", action="store_true", help="overwrite the baseline")
+    gate.set_defaults(handler=_eval_baseline)
     return parser
 
 

@@ -1,0 +1,32 @@
+{
+  "match_rate_bps": 9612,
+  "n_orders": 500,
+  "precision_bps": 10000,
+  "preset": "realistic",
+  "recall_bps": 9986,
+  "seeds": [
+    {
+      "match_rate_bps": 9621,
+      "precision_bps": 10000,
+      "recall_bps": 9979,
+      "seed": 0
+    },
+    {
+      "match_rate_bps": 9527,
+      "precision_bps": 10000,
+      "recall_bps": 9979,
+      "seed": 1
+    },
+    {
+      "match_rate_bps": 9688,
+      "precision_bps": 10000,
+      "recall_bps": 10000,
+      "seed": 2
+    }
+  ],
+  "versions": {
+    "code": "0.1.0",
+    "generator": "4",
+    "matcher": "1"
+  }
+}

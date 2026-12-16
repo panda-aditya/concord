@@ -1,0 +1,363 @@
+"""The full metric set for one matcher run against ground truth (docs/EVAL.md, Definitions).
+
+Everything is an integer count or paise; ratios are basis points from `bps`, rounded down.
+Match precision and recall are over groups (a proposal is right only if its member set equals a
+ground-truth group). Exception precision and recall and category accuracy are over records:
+
+- a record is **flagged** when it's in any exception the run raised;
+- a record is a **true exception** when ground truth lists it under an exception;
+- a flagged true exception has the **right category** only if every exception it appears in
+  carries its true category. A record caught in two clusters with different categories (a
+  payment tied between two ledger entries, say) is not counted as right.
+"""
+
+from collections import defaultdict
+
+from pydantic import BaseModel, ConfigDict
+
+from concord.eval.ambiguity import Ambiguity, AmbiguityChecker
+from concord.eval.score import bps
+from concord.match.inputs import ReconInputs
+from concord.match.pipeline import MatchResult
+from concord.models import (
+    ExceptionCategory,
+    ExceptionStatus,
+    Loop,
+    MatchProposal,
+    RecordKind,
+    RecordRef,
+    Stage,
+)
+from concord.synth.truth import Truth
+
+LOOP_KINDS: dict[Loop, tuple[RecordKind, RecordKind]] = {
+    Loop.A: (RecordKind.LEDGER, RecordKind.RAZORPAY_TXN),
+    Loop.B: (RecordKind.SETTLEMENT, RecordKind.BANK_CREDIT),
+}
+
+MATCH_LABEL = "match"
+"""Truth label for records that belong to a true match."""
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class LoopMetrics(_Frozen):
+    loop: Loop
+    records: int
+    records_matched: int
+    records_in_true_matches: int
+    accepted: int
+    correct: int
+    true_matches: int
+    true_exception_records: int
+    flagged_records: int
+    flagged_true_exceptions: int
+    right_category: int
+    exceptions: int
+    needs_review: int
+    value_matched: int
+    """Paise reconciled automatically: ledger amounts (Loop A) or bank credits (Loop B)."""
+    value_at_risk: int
+    """Paise at risk across this loop's exceptions. A record in two clusters counts in both."""
+    unsafe_accepts: int = 0
+    """Loop B accepts of a credit the eval finds ambiguous, right or wrong."""
+    justified_abstentions: int = 0
+    """True Loop B matches left unaccepted whose credit the eval finds ambiguous."""
+    undetermined: int = 0
+    """Loop B credits too crowded for the eval to count (neither safe nor unsafe)."""
+
+    @property
+    def wrong(self) -> int:
+        return self.accepted - self.correct
+
+    @property
+    def precision_bps(self) -> int:
+        return bps(self.correct, self.accepted)
+
+    @property
+    def recall_bps(self) -> int:
+        return bps(self.correct, self.true_matches)
+
+    @property
+    def match_rate_bps(self) -> int:
+        return bps(self.records_matched, self.records)
+
+    @property
+    def ceiling_bps(self) -> int:
+        return bps(self.records_in_true_matches, self.records)
+
+    @property
+    def exception_precision_bps(self) -> int:
+        return bps(self.flagged_true_exceptions, self.flagged_records)
+
+    @property
+    def exception_recall_bps(self) -> int:
+        return bps(self.flagged_true_exceptions, self.true_exception_records)
+
+    @property
+    def category_accuracy_bps(self) -> int:
+        return bps(self.right_category, self.flagged_true_exceptions)
+
+
+class CategoryMetrics(_Frozen):
+    """Records per exception category: in truth, flagged by the run, and both."""
+
+    category: ExceptionCategory
+    truth_records: int
+    flagged_records: int
+    correct_records: int
+
+    @property
+    def precision_bps(self) -> int:
+        return bps(self.correct_records, self.flagged_records)
+
+    @property
+    def recall_bps(self) -> int:
+        return bps(self.correct_records, self.truth_records)
+
+
+class WrongMatch(_Frozen):
+    """An accepted match whose members aren't exactly one ground-truth group."""
+
+    id: str
+    loop: Loop
+    stage: Stage
+    rule: str
+    members: tuple[RecordRef, ...]
+    truth: tuple[str, ...]
+    """Where each member really belongs, in member order: a true match id, or an exception's
+    category and id."""
+
+
+class UnsafeAccept(_Frozen):
+    id: str
+    credit_id: str
+    correct: bool
+
+
+class Unresolved(_Frozen):
+    """An exception the run left for a human, with what ground truth says it is."""
+
+    id: str
+    loop: Loop
+    category: ExceptionCategory
+    status: ExceptionStatus
+    amount_at_risk: int
+    records: int
+    diagnosis: str
+    truth: str
+    """The true category when every record is a true exception of one category, `match` when
+    every record belongs to a true match (a missed match), otherwise `mixed`."""
+
+
+class RunMetrics(_Frozen):
+    loops: tuple[LoopMetrics, LoopMetrics]
+    categories: tuple[CategoryMetrics, ...]
+    wrong_matches: tuple[WrongMatch, ...]
+    unsafe_accepts: tuple[UnsafeAccept, ...]
+    unresolved: tuple[Unresolved, ...]
+    gate_rejects: int
+    ingest_issues: int
+    funnel: dict[str, int]
+    """Records consumed per `<loop>:<stage>`, e.g. `A:S1`."""
+
+    def _sum(self, field: str) -> int:
+        return sum(int(getattr(m, field)) for m in self.loops)
+
+    @property
+    def records(self) -> int:
+        return self._sum("records")
+
+    @property
+    def precision_bps(self) -> int:
+        return bps(self._sum("correct"), self._sum("accepted"))
+
+    @property
+    def recall_bps(self) -> int:
+        return bps(self._sum("correct"), self._sum("true_matches"))
+
+    @property
+    def match_rate_bps(self) -> int:
+        return bps(self._sum("records_matched"), self._sum("records"))
+
+    @property
+    def ceiling_bps(self) -> int:
+        return bps(self._sum("records_in_true_matches"), self._sum("records"))
+
+    @property
+    def exceptions_per_1000(self) -> int:
+        """Exceptions raised per 1,000 records, rounded down."""
+        total = self.records
+        return 0 if total == 0 else self._sum("exceptions") * 1000 // total
+
+
+def _truth_labels(truth: Truth) -> tuple[dict[RecordRef, str], dict[RecordRef, str]]:
+    """For each record: its truth label (category or `match`), and the truth group id."""
+    label: dict[RecordRef, str] = {}
+    group: dict[RecordRef, str] = {}
+    for m in truth.matches:
+        for ref in m.members:
+            label[ref] = MATCH_LABEL
+            group[ref] = m.id
+    for e in truth.exceptions:
+        for ref in e.records:
+            label[ref] = e.category.value
+            group[ref] = f"{e.category.value}:{e.id}"
+    return label, group
+
+
+def _value_matched(proposal: MatchProposal, inputs: ReconInputs) -> int:
+    total = 0
+    for ref in proposal.members:
+        if ref.kind is RecordKind.LEDGER:
+            total += inputs.ledger_by_id[ref.id].amount_due
+        elif ref.kind is RecordKind.BANK_CREDIT:
+            total += inputs.bank_by_id[ref.id].amount
+    return total
+
+
+def evaluate(inputs: ReconInputs, result: MatchResult, truth: Truth) -> RunMetrics:
+    """Score `result` (a run over `inputs`) against `truth`."""
+    true_groups = {frozenset(m.members) for m in truth.matches}
+    label, group = _truth_labels(truth)
+    checker = AmbiguityChecker(inputs)
+    ambiguity = {
+        ref.id: checker.check(inputs.bank_by_id[ref.id]).verdict
+        for proposal in (*result.accepted, *truth.matches)
+        if proposal.loop is Loop.B
+        for ref in proposal.members
+        if ref.kind is RecordKind.BANK_CREDIT and ref.id in inputs.bank_by_id
+    }
+
+    flagged: dict[RecordRef, set[ExceptionCategory]] = defaultdict(set)
+    for exc in result.exceptions:
+        for ref in exc.records:
+            flagged[ref].add(exc.category)
+
+    loops: list[LoopMetrics] = []
+    wrong: list[WrongMatch] = []
+    unsafe: list[UnsafeAccept] = []
+    for loop in (Loop.A, Loop.B):
+        kinds = LOOP_KINDS[loop]
+        records = sum(result.record_counts.get(k.value, 0) for k in kinds)
+        accepted = [p for p in result.accepted if p.loop is loop]
+        correct = [p for p in accepted if frozenset(p.members) in true_groups]
+        matched = {m for p in accepted for m in p.members}
+        accepted_credits: set[str] = set()
+        for p in accepted:
+            if frozenset(p.members) not in true_groups:
+                wrong.append(
+                    WrongMatch(
+                        id=p.id,
+                        loop=loop,
+                        stage=p.stage,
+                        rule=p.rule,
+                        members=p.members,
+                        truth=tuple(group.get(m, "unknown") for m in p.members),
+                    )
+                )
+            for ref in p.members:
+                if ref.kind is not RecordKind.BANK_CREDIT:
+                    continue
+                accepted_credits.add(ref.id)
+                if ambiguity.get(ref.id) is Ambiguity.AMBIGUOUS:
+                    unsafe.append(
+                        UnsafeAccept(
+                            id=p.id,
+                            credit_id=ref.id,
+                            correct=frozenset(p.members) in true_groups,
+                        )
+                    )
+
+        true_loop = [m for m in truth.matches if m.loop is loop]
+        true_exc_refs = {r for e in truth.exceptions if e.loop is loop for r in e.records}
+        loop_flagged = {r: cats for r, cats in flagged.items() if r.kind in kinds}
+        flagged_true = [r for r in loop_flagged if r in true_exc_refs]
+        right = [r for r in flagged_true if loop_flagged[r] == {ExceptionCategory(label[r])}]
+        loop_exceptions = [e for e in result.exceptions if e.loop is loop]
+
+        justified = undetermined = 0
+        if loop is Loop.B:
+            for m in true_loop:
+                credits = [r.id for r in m.members if r.kind is RecordKind.BANK_CREDIT]
+                if any(c in accepted_credits for c in credits):
+                    continue
+                verdicts = {ambiguity.get(c) for c in credits}
+                if Ambiguity.AMBIGUOUS in verdicts:
+                    justified += 1
+            undetermined = sum(1 for v in ambiguity.values() if v is Ambiguity.UNDETERMINED)
+
+        loops.append(
+            LoopMetrics(
+                loop=loop,
+                records=records,
+                records_matched=len(matched),
+                records_in_true_matches=len({r for m in true_loop for r in m.members}),
+                accepted=len(accepted),
+                correct=len(correct),
+                true_matches=len(true_loop),
+                true_exception_records=len(true_exc_refs),
+                flagged_records=len(loop_flagged),
+                flagged_true_exceptions=len(flagged_true),
+                right_category=len(right),
+                exceptions=len(loop_exceptions),
+                needs_review=sum(
+                    1 for e in loop_exceptions if e.status is ExceptionStatus.NEEDS_REVIEW
+                ),
+                value_matched=sum(_value_matched(p, inputs) for p in accepted),
+                value_at_risk=sum(e.amount_at_risk for e in loop_exceptions),
+                unsafe_accepts=len(unsafe) if loop is Loop.B else 0,
+                justified_abstentions=justified,
+                undetermined=undetermined,
+            )
+        )
+
+    categories: list[CategoryMetrics] = []
+    for category in ExceptionCategory:
+        truth_refs = {r for r, lab in label.items() if lab == category.value}
+        flagged_refs = {r for r, cats in flagged.items() if category in cats}
+        if not truth_refs and not flagged_refs:
+            continue
+        categories.append(
+            CategoryMetrics(
+                category=category,
+                truth_records=len(truth_refs),
+                flagged_records=len(flagged_refs),
+                correct_records=len(truth_refs & flagged_refs),
+            )
+        )
+
+    unresolved = [
+        Unresolved(
+            id=e.id,
+            loop=e.loop,
+            category=e.category,
+            status=e.status,
+            amount_at_risk=e.amount_at_risk,
+            records=len(e.records),
+            diagnosis=e.diagnosis,
+            truth=_unresolved_truth(e.records, label),
+        )
+        for e in result.exceptions
+        if e.status
+        in (ExceptionStatus.OPEN, ExceptionStatus.NEEDS_REVIEW, ExceptionStatus.UNRESOLVED)
+    ]
+
+    funnel = {f"{c.loop.value}:{c.stage.value}": c.records for c in result.funnel if c.records}
+    return RunMetrics(
+        loops=(loops[0], loops[1]),
+        categories=tuple(categories),
+        wrong_matches=tuple(sorted(wrong, key=lambda w: w.id)),
+        unsafe_accepts=tuple(sorted(unsafe, key=lambda u: u.id)),
+        unresolved=tuple(unresolved),
+        gate_rejects=len(result.gate_rejects),
+        ingest_issues=len(result.ingest_issues),
+        funnel=funnel,
+    )
+
+
+def _unresolved_truth(records: tuple[RecordRef, ...], label: dict[RecordRef, str]) -> str:
+    labels = {label.get(r, "unknown") for r in records}
+    return labels.pop() if len(labels) == 1 else "mixed"
