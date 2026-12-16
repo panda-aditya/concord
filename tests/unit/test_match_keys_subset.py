@@ -111,3 +111,11 @@ def test_size_cap_marks_the_search_incomplete() -> None:
     assert capped.solutions == (("big",),)
     assert not capped.complete
     assert find_subsets(700, items, max_size=7).complete
+
+
+def test_size_cap_with_slack_marks_the_search_incomplete() -> None:
+    """(a, b) is in range at the cap, but (a, b, c) would be too."""
+    items = [("a", 50), ("b", 50), ("c", 1)]
+    capped = find_subsets(100, items, max_size=2, slack=5)
+    assert not capped.complete
+    assert find_subsets(100, items, max_size=3, slack=5).solutions == (("a", "b"), ("a", "b", "c"))

@@ -69,7 +69,7 @@ class ResultsStore(Protocol):
 class SqliteStore:
     def __init__(self, path: Path | str) -> None:
         self.path = str(path)
-        if self.path == ":memory:" or self.path.startswith("file:"):
+        if self.path in ("", ":memory:") or self.path.startswith("file:"):
             # Each operation opens its own connection, so an in-memory database would vanish
             # between calls.
             raise ValueError("SqliteStore needs a file path")
@@ -88,17 +88,21 @@ class SqliteStore:
             raise ValueError(f"{self.path}: schema version {row[0]}, expected {SCHEMA_VERSION}")
 
     @contextmanager
-    def _connect(self) -> Generator[sqlite3.Connection]:
+    def _connect(self, *, write: bool = False) -> Generator[sqlite3.Connection]:
         db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         try:
             db.execute("PRAGMA foreign_keys = ON")
+            if not write:
+                yield db
+                return
             # BEGIN IMMEDIATE takes the write lock up front, so two writers saving the same run
             # can't both see it absent and then collide on insert.
             db.execute("BEGIN IMMEDIATE")
             try:
                 yield db
             except BaseException:
-                db.execute("ROLLBACK")
+                if db.in_transaction:  # SQLite may already have rolled back on its own
+                    db.execute("ROLLBACK")
                 raise
             db.execute("COMMIT")
         finally:
@@ -106,7 +110,7 @@ class SqliteStore:
 
     def save_run(self, result: MatchResult, label: str = "") -> None:
         payload = result.model_dump_json()
-        with self._connect() as db:
+        with self._connect(write=True) as db:
             existing = db.execute(
                 "SELECT result_json FROM runs WHERE run_id = ?", (result.run_id,)
             ).fetchone()

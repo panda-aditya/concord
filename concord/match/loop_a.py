@@ -443,10 +443,24 @@ class LoopA:
                 )
             )
 
+        held_back = self.inputs.quarantined
         for view in views:
             entry = view.entry
             here = ledger_ref(entry)
             balanced = view.balanced
+            nearby = [here, *(r for e in view.edges for r in e.group.refs)]
+            held = sorted(r.id for r in nearby if r in held_back)
+            if held:
+                for edge in view.edges:
+                    covered.add(edge.group.id)
+                add(
+                    ExceptionCategory.DUPLICATE,
+                    [here, *(r for e in view.edges for r in e.group.refs)],
+                    entry.amount_due,
+                    f"{held} appear more than once with different contents; held back from "
+                    "matching",
+                )
+                continue
             if not view.edges:
                 if "named by 2+" in view.note:
                     add(ExceptionCategory.AMBIGUOUS_MATCH, [here], entry.amount_due, view.note)
@@ -521,13 +535,14 @@ class LoopA:
         for group in self.groups:
             if group.id in covered or all(ref in consumed for ref in group.refs):
                 continue
-            held = [r.id for r in group.refs if r in self.inputs.quarantined]
+            held = [r.id for r in group.refs if r in held_back]
             if held:
                 add(
                     ExceptionCategory.DUPLICATE,
                     [r for r in group.refs if r not in consumed],
                     group.gross,
-                    f"order includes {held}, held back for conflicting duplicate rows",
+                    f"order includes {held}, which appear more than once with different "
+                    "contents; held back from matching",
                 )
                 continue
             refunds = [t for t in group.rows if t.type is TxnType.REFUND]

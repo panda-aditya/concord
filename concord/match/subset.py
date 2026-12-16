@@ -79,7 +79,7 @@ def find_subsets(
         if suffix[start] < remaining:
             return
         if len(chosen) >= max_size:
-            if remaining > 0 and any(a <= remaining + slack for _, a in items[start:]):
+            if remaining + slack > 0 and any(a <= remaining + slack for _, a in items[start:]):
                 # A larger set might still fit; the size cap hides it, so the search can't
                 # claim to have seen every solution.
                 stopped = True

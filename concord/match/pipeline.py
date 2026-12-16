@@ -12,13 +12,11 @@ from pydantic import BaseModel, ConfigDict
 
 from concord import __version__
 from concord.match import gate
-from concord.match.common import exception_id
 from concord.match.config import ALL_STAGES, MatchConfig
 from concord.match.inputs import ReconInputs
 from concord.match.loop_a import LoopA
 from concord.match.loop_b import LoopB
 from concord.models import (
-    ExceptionCategory,
     Loop,
     MatchProposal,
     ReconException,
@@ -73,46 +71,10 @@ def run_id_for(inputs: ReconInputs, config: MatchConfig) -> str:
     return "run_" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
-def _amount(inputs: ReconInputs, ref: RecordRef) -> int:
-    if ref.kind is RecordKind.LEDGER:
-        return inputs.ledger_by_id[ref.id].amount_due
-    if ref.kind is RecordKind.RAZORPAY_TXN:
-        return inputs.txn_by_id[ref.id].amount
-    if ref.kind is RecordKind.SETTLEMENT:
-        return inputs.settlement_by_id[ref.id].amount
-    return inputs.bank_by_id[ref.id].amount
-
-
-def quarantine_exceptions(inputs: ReconInputs) -> list[ReconException]:
-    """One `duplicate` exception per held-back record: ingest saw its id twice with different
-    contents, so nothing built on it is matched automatically."""
-    out: list[ReconException] = []
-    for ref in sorted(inputs.quarantined, key=lambda r: (r.kind.value, r.id)):
-        loop = Loop.A if ref.kind in (RecordKind.LEDGER, RecordKind.RAZORPAY_TXN) else Loop.B
-        diagnosis = (
-            f"{ref.id} appears more than once with different contents; held back from matching"
-            if ref in inputs.conflicts
-            else f"{ref.id} includes recon rows that appear twice with different contents; "
-            "its total may be wrong"
-        )
-        out.append(
-            ReconException(
-                id=exception_id(loop, ExceptionCategory.DUPLICATE, (ref,)),
-                loop=loop,
-                records=(ref,),
-                category=ExceptionCategory.DUPLICATE,
-                amount_at_risk=abs(_amount(inputs, ref)),
-                diagnosis=diagnosis,
-            )
-        )
-    return out
-
-
 def run_matcher(inputs: ReconInputs, config: MatchConfig | None = None) -> MatchResult:
     cfg = config or MatchConfig()
     loops = (LoopA(inputs, cfg), LoopB(inputs, cfg))
-    # Conflicting duplicates are held back before matching starts (see `quarantine_exceptions`).
-    consumed: set[RecordRef] = set(inputs.quarantined)
+    consumed: set[RecordRef] = set()
     accepted: list[MatchProposal] = []
     rejects: dict[str, GateReject] = {}
 
@@ -123,6 +85,10 @@ def run_matcher(inputs: ReconInputs, config: MatchConfig | None = None) -> Match
             while True:
                 fresh = 0
                 for proposal in sorted(matcher.propose(stage, consumed), key=lambda p: p.id):
+                    # Held-back records (conflicting duplicates) still compete, so they keep
+                    # their rivals ambiguous, but no match that contains one is accepted.
+                    if any(m in inputs.quarantined for m in proposal.members):
+                        continue
                     verdict = gate.check(proposal, inputs, consumed, cfg)
                     if verdict.ok and verdict.delta == 0:
                         accepted.append(proposal)
@@ -144,11 +110,7 @@ def run_matcher(inputs: ReconInputs, config: MatchConfig | None = None) -> Match
         for loop in (Loop.A, Loop.B)
         for stage in ALL_STAGES
     ]
-    exceptions = [
-        *quarantine_exceptions(inputs),
-        *loops[0].exceptions(consumed),
-        *loops[1].exceptions(consumed),
-    ]
+    exceptions = [*loops[0].exceptions(consumed), *loops[1].exceptions(consumed)]
     exceptions.sort(key=lambda x: (x.loop.value, x.category.value, x.id))
     return MatchResult(
         run_id=run_id_for(inputs, cfg),

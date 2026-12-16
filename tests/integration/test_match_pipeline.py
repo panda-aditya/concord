@@ -103,8 +103,7 @@ def test_conflicting_duplicate_rows_from_ingest_are_held_back() -> None:
     result = run_matcher(data)
     assert all(held not in p.members for p in result.accepted)
     assert any(
-        x.category is ExceptionCategory.DUPLICATE and x.records == (held,)
-        for x in result.exceptions
+        x.category is ExceptionCategory.DUPLICATE and held in x.records for x in result.exceptions
     )
 
 
@@ -158,6 +157,7 @@ def test_concurrent_identical_saves_both_succeed(tmp_path: Path) -> None:
     assert SqliteStore(db).list_runs() == [(result.run_id, "")]
 
 
-def test_store_rejects_in_memory_paths() -> None:
+@pytest.mark.parametrize("path", [":memory:", ""])
+def test_store_rejects_paths_that_are_not_files(path: str) -> None:
     with pytest.raises(ValueError, match="file path"):
-        SqliteStore(":memory:")
+        SqliteStore(path)

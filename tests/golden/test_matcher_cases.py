@@ -444,7 +444,55 @@ def test_conflicting_duplicates_are_held_back() -> None:
     )
     result = run(data)
     assert result.accepted == ()
-    cats = categories(result)
-    assert cats[frozenset({"pay_1"})] is ExceptionCategory.DUPLICATE
-    assert cats[frozenset({"setl_A"})] is ExceptionCategory.DUPLICATE
-    assert cats[frozenset({"L-1"})] is ExceptionCategory.ORPHAN_LEDGER
+    assert categories(result) == {
+        frozenset({"L-1", "pay_1"}): ExceptionCategory.DUPLICATE,
+        frozenset({"bnk_000001", "setl_A"}): ExceptionCategory.DUPLICATE,
+    }
+
+
+def test_held_credit_still_owns_the_settlement_it_names() -> None:
+    """A held-back credit names setl_1 by UTR. Another credit of the same amount, with no
+    UTR, must not take setl_1 just because the held one can't be matched."""
+    data = inputs(
+        settlements=(settlement("setl_1", 500_00, utr="1793771213AAAAAA", day=0),),
+        bank=(
+            credit("bnk_000001", 500_00, day=1, narration="NEFT-1793771213AAAAAA-RAZORPAY"),
+            credit("bnk_000002", 500_00, day=1),
+        ),
+        conflicts=frozenset({RecordRef(kind=RecordKind.BANK_CREDIT, id="bnk_000001")}),
+    )
+    assert run(data).accepted == ()
+
+
+def test_held_settlement_still_makes_a_tie() -> None:
+    pay = payment("pay_1", 300_00, order_id="order_1", receipt="INV-000001")
+    data = inputs(
+        txns=(pay,),
+        settlements=(
+            settlement("setl_1", 300_00, utr="1793771213AAAAAA", day=0, txn_ids=("pay_1",)),
+            settlement("setl_2", 300_00, utr="1793771214BBBBBB", day=0),
+        ),
+        bank=(credit("bnk_000001", 300_00, day=1),),
+        conflicts=frozenset({RecordRef(kind=RecordKind.RAZORPAY_TXN, id="pay_1")}),
+    )
+    assert groups(run(data), Loop.B) == {}
+
+
+def test_held_ledger_entry_still_makes_a_tie() -> None:
+    pay = payment("pay_1", 300_00, order_id="order_1", receipt="INV-000001")
+    data = inputs(
+        ledger=(ledger("L-1", "INV-000001", 300_00), ledger("L-2", "INV-000001", 300_00)),
+        txns=(pay,),
+        conflicts=frozenset({RecordRef(kind=RecordKind.LEDGER, id="L-1")}),
+    )
+    assert groups(run(data), Loop.A) == {}
+
+
+def test_imps_reference_does_not_make_a_credit_a_razorpay_payout() -> None:
+    data = inputs(
+        settlements=(settlement("setl_1", 500_00, utr="1793771213AAAAAA", day=0),),
+        bank=(credit("bnk_000001", 499_90, day=1, narration="IMPS/P2A/612345678901/ACME TRADERS"),),
+    )
+    result = run(data)
+    assert categories(result)[frozenset({"bnk_000001"})] is (ExceptionCategory.ORPHAN_BANK_CREDIT)
+    assert all(x.proposed_resolution is None for x in result.exceptions)

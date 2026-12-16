@@ -384,12 +384,29 @@ class LoopB:
                     "credit line for 0 paise; nothing to reconcile it against",
                 )
 
-        credits, named, _, wanted = self._plan(consumed)
+        held_back = self.inputs.quarantined
+        credits, named, searches, wanted = self._plan(consumed)
         for credit in credits:
             here = bank_ref(credit)
             anchor = self.anchors[credit.id]
-            # Narrations name the payer; a UTR-like token also marks a settlement credit.
-            from_razorpay = looks_like_razorpay(credit) or bool(anchor.tokens)
+            planned = searches.get(credit.id)
+            fits = [sid for sol in planned.solutions for sid in sol] if planned else []
+            touched = [settlement_ref(self.inputs.settlement_by_id[s]) for s in anchor.named]
+            touched += [settlement_ref(self.inputs.settlement_by_id[s]) for s in fits]
+            held = sorted({r.id for r in (here, *touched) if r in held_back})
+            if held:
+                add(
+                    ExceptionCategory.DUPLICATE,
+                    [here, *settlements_of([*anchor.named, *fits])],
+                    credit.amount,
+                    f"{held} held back from matching: conflicting duplicate rows in the "
+                    "statement or in the Razorpay rows behind a settlement",
+                )
+                continue
+            # The narration names the payer, or the credit's reference is (near) a real
+            # settlement UTR. A reference that matches nothing proves nothing: IMPS and UPI
+            # references from other payers look just like UTRs.
+            from_razorpay = looks_like_razorpay(credit) or bool(anchor.named)
             if anchor.named and anchor.settlement is None:
                 ids = anchor.named
                 category = (
@@ -421,6 +438,15 @@ class LoopB:
                     [here, *settlements_of([search.anchor] if search.anchor else [])],
                     credit.amount,
                     search.note,
+                )
+                continue
+            if not search.complete and not search.solutions:
+                add(
+                    ExceptionCategory.BATCHED_CREDIT_AMBIGUOUS,
+                    [here, *settlements_of([search.anchor] if search.anchor else [])],
+                    credit.amount,
+                    "the search for settlements that add up to this credit hit its limits "
+                    "before finding any; check it by hand",
                 )
                 continue
             if len(search.solutions) > 1 or (search.solutions and not search.complete):
@@ -536,6 +562,15 @@ class LoopB:
         for s in self.inputs.settlements:
             ref = settlement_ref(s)
             if ref in consumed or s.id in covered:
+                continue
+            if ref in held_back:
+                add(
+                    ExceptionCategory.DUPLICATE,
+                    [ref],
+                    s.amount,
+                    "built from Razorpay rows that appear more than once with different "
+                    "contents; its total may be wrong, so it's held back from matching",
+                )
                 continue
             if s.utr is None:
                 note = "not processed by Razorpay yet (no UTR)"
