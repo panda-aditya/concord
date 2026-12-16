@@ -13,7 +13,7 @@ needs nothing but this file.
 import hashlib
 import json
 import sqlite3
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
     prev_hash TEXT NOT NULL,
     hash TEXT NOT NULL,
     PRIMARY KEY (run_id, seq)
-) STRICT;
+) STRICT, WITHOUT ROWID;
 CREATE TRIGGER IF NOT EXISTS audit_events_no_update BEFORE UPDATE ON audit_events
 BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS audit_events_no_delete BEFORE DELETE ON audit_events
@@ -277,17 +277,36 @@ class SqliteStore:
         result: MatchResult,
         label: str,
         build: Callable[[AuditEvent | None], list[AuditEvent]],
+        blobs: Sequence[bytes] = (),
+        same: Callable[[list[AuditEvent]], bool] = lambda _existing: True,
     ) -> list[AuditEvent]:
-        """Save a run's result and, if it has no audit log yet, its first events, in one
-        transaction: a reader never sees the result without its log. Returns the run's events
-        that were already stored (nothing is written to the log then), or [] if `build`'s
-        events were written."""
+        """Save a run's inputs (`blobs`), its result and, if it has no audit log yet, its
+        first events, all in one transaction: a reader never sees a result without its log.
+        If the run already has a log, `same(existing)` decides: True writes nothing and
+        returns the existing events; False rolls everything back and raises ValueError.
+        Returns [] when `build`'s events were written; they must not be empty."""
         with self._connect(write=True) as db:
-            self._save_run(db, result, label)
             existing = self._events(db, result.run_id)
             if existing:
+                if not same(existing):
+                    raise ValueError(f"run {result.run_id} is already recorded differently")
+                self._save_run(db, result, label)
                 return existing
-            self._append(db, result.run_id, build)
+            for content in blobs:
+                db.execute(
+                    "INSERT OR IGNORE INTO blobs VALUES (?, ?)",
+                    (hashlib.sha256(content).hexdigest(), content),
+                )
+            self._save_run(db, result, label)
+            # A result saved earlier without a log (by `save_run`) may be in an older form of
+            # the same content. The log about to seal it records the current form's hash, so
+            # store that form; nothing has vouched for the old bytes.
+            db.execute(
+                "UPDATE runs SET result_json = ? WHERE run_id = ?",
+                (result.model_dump_json(), result.run_id),
+            )
+            if not self._append(db, result.run_id, build):
+                raise ValueError(f"run {result.run_id}: a recording needs at least one event")
             return []
 
     def _append(

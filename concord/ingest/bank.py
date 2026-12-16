@@ -93,7 +93,7 @@ def parse_bank_csv(text: str, fmt: BankCsvFormat = DEFAULT_FORMAT) -> IngestResu
     shows the second posting, so it's kept. This assumes oldest-first order; in newest-first
     order such a repeat is dropped as a duplicate.
     """
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     required = {fmt.value_date, fmt.narration, fmt.credit}
     missing = required - set(reader.fieldnames or ())
     if missing:
@@ -224,7 +224,7 @@ def parse_bank_lines(text: str, fmt: BankCsvFormat = DEFAULT_FORMAT) -> list[Ban
     Used to round-trip statements and by tests; the pipeline uses `parse_bank_csv`.
     """
     lines: list[BankLine] = []
-    for row in csv.DictReader(io.StringIO(text)):
+    for row in csv.DictReader(io.StringIO(text, newline="")):
         credit = (row.get(fmt.credit) or "").strip()
         debit = (row.get(fmt.debit) or "").strip()
         lines.append(

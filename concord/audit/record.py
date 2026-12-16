@@ -178,23 +178,37 @@ def record_run(
     written together. Recording the same run again is a no-op. Raises ValueError if the run is
     already recorded with a different log: the same result from inputs that differ only in
     form (a reformatted file parses to the same records), or from another agent setup."""
+    if agent is not None and setup is None:
+        raise ValueError("an agent run needs its AgentSettings (NO_MODEL if it had no model)")
     final = agent.result if agent is not None else matched
-    for name in INPUT_FILES:
-        store.put_blob(texts[name].encode("utf-8"))
     entries = run_entries(texts, config, matched, agent, setup, transcript)
     ts = now or datetime.now(UTC)
-    existing = store.record(final, label, lambda _last: chain(final.run_id, entries, ts))
-    if existing:
+    difference: list[str] = []
+
+    def same(existing: list[AuditEvent]) -> bool:
         end = next(
             (i for i, e in enumerate(existing) if e.action == "run_finished"), len(existing) - 1
         )
-        run_part = existing[: end + 1]
-        difference = first_difference(run_part, entries)
-        if difference is not None:
-            raise ValueError(
-                f"run {final.run_id} is already recorded with a different audit log "
-                f"({difference}); its inputs or agent setup differ from this recording's"
-            )
+        found = first_difference(existing[: end + 1], entries)
+        if found is not None:
+            difference.append(found)
+        return found is None
+
+    try:
+        store.record(
+            final,
+            label,
+            lambda _last: chain(final.run_id, entries, ts),
+            blobs=[texts[name].encode("utf-8") for name in INPUT_FILES],
+            same=same,
+        )
+    except ValueError as exc:
+        if not difference:
+            raise
+        raise ValueError(
+            f"run {final.run_id} is already recorded with a different audit log "
+            f"({difference[0]}); its inputs or agent setup differ from this recording's"
+        ) from exc
     return final
 
 
@@ -210,6 +224,8 @@ def record_review(
     """Append a human review decision to a recorded run. Writes an event only: nothing moves."""
     if decision not in ("accept", "reject"):
         raise ValueError("decision must be accept or reject")
+    if not reviewer.strip():
+        raise ValueError("a review needs a reviewer")
     result = store.load_run(run_id)
     if exception_id not in {x.id for x in result.exceptions}:
         raise KeyError(f"run {run_id} has no exception {exception_id}")

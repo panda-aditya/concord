@@ -29,7 +29,6 @@ from concord.audit.record import (
     NO_MODEL,
     AgentSettings,
     first_difference,
-    result_sha256,
     run_entries,
     sha256_text,
 )
@@ -97,11 +96,15 @@ def _check(store: SqliteStore, run_id: str) -> tuple[list[AuditEvent], list[str]
         stored = store.result_json(run_id)
     except KeyError:
         return events, [*problems, f"run {run_id} has no stored result"]
-    result = MatchResult.model_validate_json(stored)
+    try:
+        result = MatchResult.model_validate_json(stored)
+    except ValueError as exc:
+        reason = str(exc).splitlines()[0]
+        return events, [*problems, f"the stored result can't be read ({reason})"]
     problems += structure(events, {x.id for x in result.exceptions})
     finished = [e for e in events if e.action == "run_finished"]
-    if finished and finished[0].payload.get("result_sha256") != result_sha256(result):
-        problems.append("the stored result doesn't match the hash in run_finished")
+    if finished and finished[0].payload.get("result_sha256") != sha256_text(stored):
+        problems.append("the stored result isn't the one whose hash run_finished records")
     return events, problems
 
 

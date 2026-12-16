@@ -122,6 +122,15 @@ def structure(events: Sequence[AuditEvent], exception_ids: Collection[str]) -> l
         where = f"event {event.seq} ({event.action})"
         if (event.actor, event.action) != (Actor.HUMAN, "review_decision"):
             problems.append(f"{where}: only review decisions may follow run_finished")
-        elif event.payload.get("exception_id") not in exception_ids:
+            continue
+        p = event.payload
+        exception_id, reviewer = p.get("exception_id"), p.get("reviewer")
+        if not isinstance(exception_id, str) or exception_id not in exception_ids:
             problems.append(f"{where}: reviews an exception the run didn't raise")
+        if p.get("decision") not in ("accept", "reject"):
+            problems.append(f"{where}: the decision is neither accept nor reject")
+        if not isinstance(reviewer, str) or not reviewer.strip():
+            problems.append(f"{where}: names no reviewer")
+        if not isinstance(p.get("note", ""), str):
+            problems.append(f"{where}: the note is not text")
     return problems

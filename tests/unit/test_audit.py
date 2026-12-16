@@ -541,3 +541,103 @@ def test_input_hashes_are_the_files_own(tmp_path: Path) -> None:
         assert inputs[name] == on_disk
         assert store.get_blob(on_disk) == dataset.joinpath(name).read_bytes()
     assert replay(store, run_id).ok
+
+
+# -- second review -------------------------------------------------------------------------
+
+
+def test_no_write_can_replace_a_row_by_its_rowid(tmp_path: Path) -> None:
+    path = tmp_path / "runs.db"
+    store = SqliteStore(path)
+    _append(store, chain("run_a", _entries(2), WHEN))
+    nxt = chain("run_b", _entries(1), WHEN)[0]
+    row = (1, "run_b", 0, nxt.ts.isoformat(), "system", "step", "{}", nxt.prev_hash, nxt.hash)
+    with sqlite3.connect(path) as db, pytest.raises(sqlite3.OperationalError, match="rowid"):
+        db.execute(
+            "INSERT OR REPLACE INTO audit_events "
+            "(rowid, run_id, seq, ts, actor, action, payload_json, prev_hash, hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            row,
+        )
+    assert len(store.events("run_a")) == 2
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"exception_id": "<real>"},
+        {"exception_id": ["<real>"], "decision": "accept", "reviewer": "adi"},
+        {"exception_id": "<real>", "decision": "accept", "reviewer": ""},
+    ],
+)
+def test_a_malformed_review_is_reported(tmp_path: Path, payload: dict[str, object]) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    run_id = _record_matcher_run(store)
+    real = store.load_run(run_id).exceptions[0].id
+    body = json.loads(json.dumps(payload).replace("<real>", real))
+    review = Entry(Actor.HUMAN, "review_decision", body)
+    store.append_events(run_id, lambda last: chain(run_id, [review], WHEN, after=last))
+    assert not verify_run(store, run_id).ok
+
+
+@pytest.mark.parametrize("change", ["unreadable", "whitespace"])
+def test_a_changed_stored_result_is_reported(tmp_path: Path, change: str) -> None:
+    path = tmp_path / "runs.db"
+    store = SqliteStore(path)
+    run_id = _record_matcher_run(store)
+    stored = "{}" if change == "unreadable" else store.result_json(run_id) + " "
+    _raw(path, "UPDATE runs SET result_json = ? WHERE run_id = ?", stored, run_id)
+    for report in (verify_run(store, run_id), replay(store, run_id)):
+        assert not report.ok
+
+
+def test_an_agent_run_needs_its_settings(tmp_path: Path) -> None:
+    texts = _texts()
+    recon = inputs_from_texts(*(texts[n] for n in INPUT_FILES))
+    matched = run_matcher(recon, MatchConfig())
+    agent = run_agent(recon, matched, None)
+    with pytest.raises(ValueError, match="AgentSettings"):
+        record_run(SqliteStore(tmp_path / "runs.db"), texts, MatchConfig(), matched, agent)
+
+
+def test_a_refused_recording_stores_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "runs.db"
+    store = SqliteStore(path)
+    _record_matcher_run(store)
+    texts = _texts()
+    texts["recon.json"] = json.dumps(json.loads(texts["recon.json"]), indent=4)
+    config = MatchConfig()
+    matched = run_matcher(inputs_from_texts(*(texts[n] for n in INPUT_FILES)), config)
+    with sqlite3.connect(path) as db:
+        (before,) = db.execute("SELECT COUNT(*) FROM blobs").fetchone()
+    with pytest.raises(ValueError, match="different audit log"):
+        record_run(store, texts, config, matched, now=WHEN)
+    with sqlite3.connect(path) as db:
+        (after,) = db.execute("SELECT COUNT(*) FROM blobs").fetchone()
+    assert after == before
+
+
+def test_a_recording_with_no_events_saves_nothing(tmp_path: Path) -> None:
+    store = SqliteStore(tmp_path / "runs.db")
+    texts = _texts()
+    matched = run_matcher(inputs_from_texts(*(texts[n] for n in INPUT_FILES)), MatchConfig())
+    with pytest.raises(ValueError, match="at least one event"):
+        store.record(matched, "", lambda _last: [])
+    with pytest.raises(KeyError):
+        store.load_run(matched.run_id)
+
+
+def test_csv_with_old_mac_line_endings_still_parses(tmp_path: Path) -> None:
+    dataset = tmp_path / "cr"
+    dataset.mkdir()
+    for name in ("ledger.csv", "recon.json", "bank.csv"):
+        data = FIXTURE.joinpath(name).read_bytes()
+        if name.endswith(".csv"):
+            data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r")
+        dataset.joinpath(name).write_bytes(data)
+    db = tmp_path / "runs.db"
+    assert main(["match", str(dataset), "--db", str(db)]) == 0
+    assert main(["match", str(FIXTURE), "--json", str(tmp_path / "lf.json")]) == 0
+    (run_id,) = SqliteStore(db).audited_runs()
+    assert run_id == json.loads((tmp_path / "lf.json").read_text(encoding="utf-8"))["run_id"]
+    assert replay(SqliteStore(db), run_id).ok
