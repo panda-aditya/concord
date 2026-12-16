@@ -370,7 +370,7 @@ Ambiguity is not a truth property: a batched credit where two subsets of settlem
 - **Let the model decide.** In the first trial the model rejected the true match it was shown. A 9B model's judgment is not something an accepted match should rest on.
 - **A free-form tool loop with no pre-run search.** That costs a turn per cluster for the same first step, and a small model sometimes skips it.
 
-**Consequences.** The agent's lift is bounded by the deterministic evidence: it can't resolve what the evidence doesn't find. Its value is the reviewable diagnosis, the veto, the gated proposal attached to every case it can't auto-resolve, and an honest count of each. The 60-minute window and the `paid` requirement are tuned to checkout payments; a merchant using payment links (paid hours or days later) would need a wider window, and the false accepts that come with it. The Phase 5 results in EVAL.md give the held-out numbers.
+**Consequences.** The agent's lift is bounded by the deterministic evidence: it can't resolve what the evidence doesn't find. Its value is the reviewable diagnosis, the veto, the gated proposal attached to every case it can't auto-resolve, and an honest count of each. The 60-minute window and the `paid` requirement are tuned to checkout payments; a merchant using payment links (paid hours or days later) would need a wider window, and the false accepts that come with it. On held-out `hard` (seeds 100–119) the agent auto-resolved 380 pairs with 1 false accept (0.26%), raising the match rate from 90.67% to 91.58%; the false accept, an entry whose real payment was in a dispute exception, is described in EVAL.md with the rule that would have blocked it.
 
 ## ADR-023: The audit log: one hash chain per run, replay from the log alone
 

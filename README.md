@@ -16,7 +16,7 @@ Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status
 
 ## Results so far
 
-Deterministic stages only (no agent yet), on 20 held-out synthetic datasets per difficulty preset, 2,000 orders each. Ground truth comes from the generator, so these are measured, not estimated. Full report: [docs/results/phase-4-heldout.md](docs/results/phase-4-heldout.md); method: [docs/EVAL.md](docs/EVAL.md).
+The table is the deterministic stages alone, on 20 held-out synthetic datasets per difficulty preset, 2,000 orders each. Ground truth comes from the generator, so these are measured, not estimated. Full report: [docs/results/phase-4-heldout.md](docs/results/phase-4-heldout.md); method: [docs/EVAL.md](docs/EVAL.md).
 
 | Preset | Precision | Match rate | Ceiling | Wrong accepts | Unsafe accepts | Records / s |
 |---|---|---|---|---|---|---|
@@ -25,7 +25,9 @@ Deterministic stages only (no agent yet), on 20 held-out synthetic datasets per 
 | hard | 99.99% | 90.67% | 91.83% | 1 | 10 | 5,390 |
 | adversarial | 99.99% | 80.39% | 84.97% | 2 | 35 | 2,444 |
 
-The ceiling is the share of records that truly belong to a match; everything above it is a genuine exception that should go to a person. An unsafe accept is a bank credit that more than one set of settlements could pay, accepted anyway; the matcher's pick was right in all 47, but how far a near-miss UTR or an earlier match should narrow the candidates is an open decision (ADR-021). The gap between match rate and ceiling is what the agent (Phase 5) is for.
+The ceiling is the share of records that truly belong to a match; everything above it is a genuine exception that should go to a person. An unsafe accept is a bank credit that more than one set of settlements could pay, accepted anyway; the matcher's pick was right in all 47, but how far a near-miss UTR or an earlier match should narrow the candidates is an open decision (ADR-021). The gap between match rate and ceiling is what the agent is for.
+
+With the controller agent (a local 9B model through Ollama, behind the same gate; ADR-022) on held-out `hard`: match rate **90.67% → 91.58%** of a 91.83% ceiling, with **1 false accept in 380** auto-resolutions (0.26%). The model only ever confirms or vetoes a pairing the deterministic evidence found; it can't accept anything on its own say-so, and when it's down the run completes with the matcher's results. Details: [docs/EVAL.md](docs/EVAL.md#phase-5-results-agent-held-out-seeds).
 
 ## Out of scope
 

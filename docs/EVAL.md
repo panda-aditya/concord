@@ -63,7 +63,7 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 | Mean steps | mean agent steps per exception |
 | Value | ₹ reconciled automatically (ledger amount of Loop A matches plus bank credit of Loop B matches) vs ₹ at risk in exceptions (computed in paise, shown in ₹) |
 
-`report.json` has every Phase 4 metric per seed and per loop (match and exception metrics, categories, value, workload, unsafe accepts, wrong accepts, the funnel and the gate-reject count). Gate-reject reasons and the agent metrics arrive with the agent in Phase 5. The markdown pools them per preset (counts summed over seeds, then divided) and per loop, shows the worst seed beside precision and match rate, and has a per-seed summary table. Scoring refuses to run if the ingested records aren't exactly the records ground truth partitions, so a dropped row can't flatter a ratio.
+`report.json` has every Phase 4 metric per seed and per loop (match and exception metrics, categories, value, workload, unsafe accepts, wrong accepts, the funnel and the gate-reject count). With `--agent` it adds the agent's metrics (clusters, model calls, auto-resolutions, false accepts, gate rejects, budget hits). The markdown pools them per preset (counts summed over seeds, then divided) and per loop, shows the worst seed beside precision and match rate, and has a per-seed summary table. Scoring refuses to run if the ingested records aren't exactly the records ground truth partitions, so a dropped row can't flatter a ratio.
 
 ## Experiments
 
@@ -131,10 +131,32 @@ The full report is [docs/results/phase-4-heldout.md](results/phase-4-heldout.md)
 - **S2 does most of the work after S1.** On `adversarial`, S1 alone reaches 40.09%, S1+S2 78.53% and S3 adds 1.86 points through batched Loop B credits. S3 never fires in Loop A, which has no many-to-many cases left after S2.
 - Timings are from an AMD Ryzen 9 8945HS laptop (16 logical CPUs, Windows 11, Python 3.12), one core, end to end including ingest. They vary a lot between runs on this machine: `easy`, whose data the tie knob doesn't change, ran at 11,168 records/s on generator version 4 and 10,243 here, and other presets moved further. Treat them as orders of magnitude, not a benchmark.
 
+## Phase 5 results (agent, held-out seeds)
+
+The controller agent (ADR-022) runs on what S1–S3 leave, with `qwen3.5:9b` through Ollama on the laptop's RTX 4060 (8 GB). Its evidence rules and policy were fixed on tuning seeds 0–9 before any held-out seed was run. The full `hard` report is [docs/results/phase-5-heldout-hard.md](results/phase-5-heldout-hard.md); `uv run concord eval --presets hard --seeds 100-119 --n 2000 --agent` regenerates it, and a rerun answers every model call from the reply cache, so every number except the timings repeats.
+
+| `hard`, seeds 100–119 | S1–S3 | S1–S3 + agent |
+|---|---|---|
+| Match rate (worst seed) | 90.67% (89.88%) | **91.58%** (90.96%) |
+| Ceiling | 91.83% | 91.83% |
+| Recall | 98.76% | 99.79% |
+| Precision (worst seed) | 99.99% (99.94%) | 99.99% (99.94%) |
+| Wrong accepts | 1 | 2 (1 matcher, 1 agent) |
+| Exceptions / 1k records | 70 | 63 |
+| Agent auto-resolutions | — | 380 |
+| **Agent false-accept rate** | — | **0.26%** (1 of 380) |
+
+- **Phase 5 target met:** on held-out `hard` the agent raises the match rate over S1–S3 by 0.91 points, closing 78% of the gap to the ceiling, with a false-accept rate of 0.26% (target ≤ 0.5%).
+- **Model use:** of 5,990 clusters, 412 had a candidate the evidence found and went to the model: 445 calls in all, 22 per 2,000-order dataset, about 2 minutes of GPU time per dataset. The model asked for review on none of the auto-resolvable cases; it returned an invalid reply twice (each retried, then sent to review). The gate blocked 3 proposals, all suggestions for review that broke an invariant, so none reached a reviewer.
+- **The one false accept** (seed 114) is a ledger entry whose real payment was disputed and lost; the matcher had put the entry, that payment and its adjustment into a `dispute_hold` exception. The agent paired the entry with an unbooked payment of the same ₹299 made minutes later, whose receipt (`INV-000807`) is two characters from the entry's (`INV-000815`). A rule that blocks a pairing when the entry's exact receipt belongs to another order would have stopped it; it isn't applied here, because changing the rules after seeing held-out numbers would invalidate them (Protocol above). Testing it needs the tuning seeds and a fresh held-out range.
+- **Model down:** with `--llm-down` the same 20 datasets all complete, the match rate is the matcher's 90.67%, nothing is auto-resolved, and every cluster goes to review marked "agent unavailable".
+- **Tuning seeds** (0–9, the first-round code): 210 auto-resolved, 0 false, match rate 90.66% → 91.64%.
+- The other presets' held-out results with the agent are in progress and will be added here.
+
 ## Targets (from the plan)
 
 | Phase | Target |
 |---|---|
 | 3 | `easy`: precision 1.0, match rate ≥ 98% |
 | 4 | report for 3 presets × 5 seeds; numbers in README (done: 4 presets × 20 held-out seeds) |
-| 5 | `hard`: agent raises match rate over S1–S3 with false-accept rate ≤ 0.5% on held-out seeds |
+| 5 | `hard`: agent raises match rate over S1–S3 with false-accept rate ≤ 0.5% on held-out seeds (met: 90.67% → 91.58%, 0.26%) |
