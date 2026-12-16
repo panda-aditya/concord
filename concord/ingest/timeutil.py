@@ -11,7 +11,10 @@ def parse_timestamp(text: str, default_tz: timezone = IST) -> datetime:
     value = datetime.fromisoformat(text.strip())
     if value.tzinfo is None:
         value = value.replace(tzinfo=default_tz)
-    return value.astimezone(UTC)
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError(f"timestamp out of range: {text.strip()}") from None
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)

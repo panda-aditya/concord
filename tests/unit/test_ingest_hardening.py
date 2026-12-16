@@ -1,5 +1,7 @@
 """Regression tests for ingest edge cases found in review."""
 
+import csv
+
 import pytest
 
 from concord.ingest import parse_bank_csv, parse_ledger_csv, parse_ledger_json, parse_recon_items
@@ -174,4 +176,98 @@ def test_ledger_json_nested_values_are_kept_as_json() -> None:
         ' "created_at": "2026-12-15T10:00:00", "tags": {"a": [1, 2]}}]'
     )
     (entry,) = parse_ledger_json(text).records
-    assert entry.meta == {"tags": '{"a":["1","2"]}'}
+    assert entry.meta == {"tags": '{"a":[1,2]}'}
+
+
+def test_ledger_json_nested_numbers_and_strings_differ() -> None:
+    """Same id, `[1]` in one copy and `["1"]` in the other: a conflict, not identical rows."""
+    row = (
+        '{{"id": "L-1", "receipt": "R-1", "amount_due": "1.00",'
+        ' "created_at": "2026-12-15T10:00:00", "tags": [{tag}]}}'
+    )
+    result = parse_ledger_json("[" + row.format(tag="1") + "," + row.format(tag='"1"') + "]")
+    (duplicate,) = result.duplicates
+    assert not duplicate.identical
+
+
+def test_ledger_json_rejects_nan() -> None:
+    with pytest.raises(ValueError, match="NaN"):
+        parse_ledger_json('[{"id": "L-1", "tags": [NaN]}]')
+
+
+def test_bank_dedupe_compares_every_column() -> None:
+    header = HEADER.rstrip("\n") + ",bank_txn_id\n"
+    text = header + (
+        "16/12/2026,16/12/2026,NEFT,,,100.00,1100.00,T1\n"
+        "16/12/2026,16/12/2026,NEFT,,,100.00,1100.00,T2\n"
+    )
+    result = parse_bank_csv(text)
+    assert [c.id for c in result.records] == ["bnk_000001", "bnk_000002"]
+    assert result.duplicates == []
+
+
+def test_bank_repeat_line_backed_by_the_balance_chain_is_kept() -> None:
+    """90 + 10 = 100, then a 10 debit back to 90, then the same 10 credit to 100 again."""
+    text = HEADER + (
+        "16/12/2026,16/12/2026,NEFT X,,,10.00,100.00\n"
+        "16/12/2026,16/12/2026,CHG,,10.00,,90.00\n"
+        "16/12/2026,16/12/2026,NEFT X,,,10.00,100.00\n"
+        "16/12/2026,16/12/2026,NEFT X,,,10.00,100.00\n"
+    )
+    result = parse_bank_csv(text)
+    assert [c.id for c in result.records] == ["bnk_000001", "bnk_000003"]
+    (duplicate,) = result.duplicates
+    assert (duplicate.kept_id, duplicate.dropped_id) == ("bnk_000003", "bnk_000004")
+
+
+def test_bank_negative_amounts_are_issues() -> None:
+    text = HEADER + "16/12/2026,16/12/2026,CHG,,-5.00,,95.00\n"
+    result = parse_bank_csv(text)
+    assert result.skipped == 0
+    assert "negative" in result.issues[0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "value_date,credit,narration\n16/12/2026,10.00\n",
+        "id,receipt,amount_due,created_at,status\nL-1,R-1,1.00,2026-12-15T10:00:00\n",
+    ],
+)
+def test_short_rows_are_issues(text: str) -> None:
+    parse = parse_bank_csv if text.startswith("value_date") else parse_ledger_csv
+    result = parse(text)
+    assert result.records == []
+    assert "fewer cells" in result.issues[0]
+
+
+def test_ledger_timestamp_that_overflows_utc_is_an_issue() -> None:
+    text = (
+        "id,receipt,amount_due,created_at\n"
+        "L-1,R-1,1.00,0001-01-01T00:00:00\n"
+        "L-2,R-2,1.00,2026-12-15T10:00:00\n"
+    )
+    result = parse_ledger_csv(text)
+    assert [e.id for e in result.records] == ["L-2"]
+    assert "out of range" in result.issues[0]
+
+
+def test_oversized_csv_field_is_an_issue_not_an_abort() -> None:
+    limit = csv.field_size_limit()
+    try:
+        csv.field_size_limit(50)
+        ledger = "id,receipt,amount_due,created_at\n" + (
+            "L-1," + "R" * 60 + ",1.00,2026-12-15T10:00:00\nL-2,R-2,1.00,2026-12-15T10:00:00\n"
+        )
+        bank = HEADER + (
+            "16/12/2026,16/12/2026," + "N" * 60 + ",,,1.00,1.00\n"
+            "16/12/2026,16/12/2026,NEFT,,,2.00,3.00\n"
+        )
+        ledger_result = parse_ledger_csv(ledger)
+        bank_result = parse_bank_csv(bank)
+    finally:
+        csv.field_size_limit(limit)
+    assert [e.id for e in ledger_result.records] == ["L-2"]
+    assert [c.id for c in bank_result.records] == ["bnk_000002"]
+    assert "field larger" in ledger_result.issues[0]
+    assert "field larger" in bank_result.issues[0]

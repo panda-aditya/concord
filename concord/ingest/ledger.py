@@ -14,6 +14,7 @@ from typing import cast
 
 from pydantic import ValidationError
 
+from concord.ingest.csvrows import cell_count_problem, csv_rows
 from concord.ingest.money import format_rupees, parse_rupees
 from concord.ingest.result import Duplicate, IngestResult
 from concord.ingest.timeutil import IST, parse_timestamp
@@ -34,18 +35,51 @@ def _required(row: Mapping[str | None, str | list[str] | None], key: str) -> str
     return value
 
 
+class _JsonNumber(str):
+    """A JSON number kept as its source text, so it never passes through a binary float and
+    stays distinguishable from a string holding the same digits."""
+
+    __slots__ = ()
+
+
+def _reject_constant(name: str) -> object:
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def _compact(value: object) -> str:
+    """Compact JSON for a parsed value, writing numbers back exactly as they were written."""
+    if isinstance(value, _JsonNumber):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return "[" + ",".join(_compact(v) for v in cast(list[object], value)) + "]"
+    if isinstance(value, dict):
+        fields = cast(dict[object, object], value).items()
+        inner = ",".join(
+            f"{json.dumps(str(k), ensure_ascii=False)}:{_compact(v)}" for k, v in fields
+        )
+        return "{" + inner + "}"
+    raise ValueError(f"unexpected JSON value {value!r}")
+
+
 def _json_cell(value: object) -> str:
     """A JSON value as cell text: scalars as written, objects and arrays as compact JSON."""
     if value is None:
         return ""
     if isinstance(value, dict | list):
-        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+        return _compact(cast(object, value))
     return str(value)
 
 
 def _entry_from_row(row: Mapping[str | None, str | list[str] | None]) -> LedgerEntry:
-    if None in row:
-        raise ValueError("row has more cells than the header")
+    problem = cell_count_problem(row)
+    if problem:
+        raise ValueError(problem)
     meta = {k: v for k, v in row.items() if isinstance(k, str) and k not in LEDGER_COLUMNS and v}
     return LedgerEntry(
         id=_required(row, "id"),
@@ -93,7 +127,10 @@ def parse_ledger_csv(text: str) -> IngestResult[LedgerEntry]:
         raise ValueError(f"ledger CSV is missing columns: {sorted(missing)}")
     entries: list[tuple[int, LedgerEntry]] = []
     issues: list[str] = []
-    for line_no, row in enumerate(reader, start=2):
+    for line_no, row in enumerate(csv_rows(reader), start=2):
+        if isinstance(row, csv.Error):
+            issues.append(f"ledger line {line_no}: {row}")
+            continue
         try:
             entries.append((line_no - 2, _entry_from_row(row)))
         except (ValueError, ValidationError) as exc:
@@ -108,10 +145,16 @@ def read_ledger_csv(path: Path) -> IngestResult[LedgerEntry]:
 def parse_ledger_json(text: str) -> IngestResult[LedgerEntry]:
     """Parse a JSON array of objects with the same fields as the CSV (amounts in rupees).
 
-    Numbers are kept as their original text (`parse_float=str`), so `1499.005` is rejected as
-    sub-paise instead of being rounded through a binary float.
+    Numbers are kept as their original text, so `1499.005` is rejected as sub-paise instead of
+    being rounded through a binary float, and nested `[1]` and `["1"]` stay different. `NaN`
+    and `Infinity` aren't JSON and are rejected.
     """
-    data = json.loads(text, parse_float=str, parse_int=str)
+    data = json.loads(
+        text,
+        parse_float=_JsonNumber,
+        parse_int=_JsonNumber,
+        parse_constant=_reject_constant,
+    )
     if not isinstance(data, list):
         raise ValueError("ledger JSON must be an array of objects")
     entries: list[tuple[int, LedgerEntry]] = []

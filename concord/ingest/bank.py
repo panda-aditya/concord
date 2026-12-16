@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from concord.ingest.csvrows import cell_count_problem, csv_rows
 from concord.ingest.money import format_rupees, parse_rupees
 from concord.ingest.narration import extract_utr
 from concord.ingest.result import Duplicate, IngestResult
@@ -69,13 +70,28 @@ def _text(row: Mapping[str | None, str | list[str] | None], column: str) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _balance(row: Mapping[str | None, str | list[str] | None], column: str) -> int | None:
+    """The running balance, or None if it's blank or unreadable."""
+    text = _text(row, column)
+    try:
+        return parse_rupees(text) if text else None
+    except ValueError:
+        return None
+
+
 def parse_bank_csv(text: str, fmt: BankCsvFormat = DEFAULT_FORMAT) -> IngestResult[BankCredit]:
     """Parse a statement into credits.
 
     A line counts as a skipped debit only if it has a positive debit and no credit. A line with
-    neither amount, or with both, is reported as an issue. A later line is dropped as a
-    duplicate only when every statement field matches an earlier one, running balance
-    included: two genuine postings of the same amount leave different balances.
+    neither amount, with both, or with a negative one is reported as an issue, and so is a
+    line with more or fewer cells than the header.
+
+    A later line is dropped as a duplicate only when every column matches an earlier one,
+    running balance included, and the balance didn't move by this credit since the line
+    before. Two genuine postings of the same amount usually leave different balances. When
+    they leave the same one (a debit in between brought it back), the balance chain still
+    shows the second posting, so it's kept. This assumes oldest-first order; in newest-first
+    order such a repeat is dropped as a duplicate.
     """
     reader = csv.DictReader(io.StringIO(text))
     required = {fmt.value_date, fmt.narration, fmt.credit}
@@ -87,13 +103,24 @@ def parse_bank_csv(text: str, fmt: BankCsvFormat = DEFAULT_FORMAT) -> IngestResu
     duplicates: list[Duplicate] = []
     issues: list[str] = []
     skipped = 0
-    seen: dict[tuple[str, ...], tuple[int, str]] = {}
-    for line, row in enumerate(reader, start=1):
+    seen: dict[tuple[tuple[str, str], ...], tuple[int, str]] = {}
+    previous_balance: int | None = None
+    for line, item in enumerate(csv_rows(reader), start=1):
+        if isinstance(item, csv.Error):
+            issues.append(f"bank line {line}: {item}")
+            previous_balance = None
+            continue
+        row = item
+        balance = _balance(row, fmt.balance)
+        before, previous_balance = previous_balance, balance
         try:
-            if None in row:
-                raise ValueError("row has more cells than the header")
+            problem = cell_count_problem(row)
+            if problem:
+                raise ValueError(problem)
             credit_amount = _amount(row, fmt.credit)
             debit_amount = _amount(row, fmt.debit)
+            if (credit_amount or 0) < 0 or (debit_amount or 0) < 0:
+                raise ValueError("debit and credit can't be negative")
             if credit_amount and debit_amount:
                 raise ValueError("both debit and credit are set")
             if not credit_amount:
@@ -114,15 +141,23 @@ def parse_bank_csv(text: str, fmt: BankCsvFormat = DEFAULT_FORMAT) -> IngestResu
         except (ValueError, ValidationError) as exc:
             issues.append(f"bank line {line}: {exc}")
             continue
-        key = tuple(_text(row, column) for column in fmt.columns)
+        key = tuple(
+            (k, v.strip()) for k, v in row.items() if isinstance(k, str) and isinstance(v, str)
+        )
         found = seen.get(key)
-        if found is not None and not _text(row, fmt.balance):
+        if found is not None and balance is None:
             # Without a running balance, a repeat line can't be told apart from a genuine second
             # posting of the same amount. Keep it and let a human decide.
             issues.append(
                 f"bank line {line}: identical to {found[1]} and no balance to tell them apart; "
                 "kept both"
             )
+            credits.append(credit)
+            continue
+        if found is not None and before is not None and before + credit_amount == balance:
+            # The balance moved by exactly this credit since the line before: a second posting
+            # that repeats an earlier line, not a copy of it. Later copies repeat this one.
+            seen[key] = (line - 1, credit.id)
             credits.append(credit)
             continue
         if found is not None:
