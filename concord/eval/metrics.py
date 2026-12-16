@@ -63,10 +63,13 @@ class LoopMetrics(_Frozen):
     """Paise at risk across this loop's exceptions. A record in two clusters counts in both."""
     unsafe_accepts: int = 0
     """Loop B accepts of a credit the eval finds ambiguous, right or wrong."""
+    unchecked_accepts: int = 0
+    """Loop B accepts whose credit is too crowded for the eval to count: neither shown safe
+    nor unsafe."""
     justified_abstentions: int = 0
     """True Loop B matches left unaccepted whose credit the eval finds ambiguous."""
-    undetermined: int = 0
-    """Loop B credits too crowded for the eval to count (neither safe nor unsafe)."""
+    unchecked_abstentions: int = 0
+    """True Loop B matches left unaccepted whose credit is too crowded to count."""
 
     @property
     def wrong(self) -> int:
@@ -218,8 +221,38 @@ def _value_matched(proposal: MatchProposal, inputs: ReconInputs) -> int:
     return total
 
 
+class CoverageError(ValueError):
+    """The run's records and ground truth's records aren't the same set, so no ratio over
+    them means anything."""
+
+
+def check_coverage(inputs: ReconInputs, result: MatchResult, truth: Truth) -> None:
+    """Fail unless ingest produced exactly the records ground truth partitions, and the run
+    counted them all. Catches an ingest that silently drops rows (which would flatter match
+    rate, or make every ratio 0/0) before anything is scored."""
+    in_truth = {r for m in truth.matches for r in m.members}
+    in_truth |= {r for e in truth.exceptions for r in e.records}
+    ingested = set(inputs.all_refs())
+    problems: list[str] = []
+    if not ingested:
+        problems.append("ingest produced no records")
+    missing = in_truth - ingested
+    extra = ingested - in_truth
+    if missing:
+        problems.append(f"{len(missing)} records in ground truth were not ingested")
+    if extra:
+        problems.append(f"{len(extra)} ingested records are not in ground truth")
+    counted = sum(result.record_counts.values())
+    if counted != len(ingested):
+        problems.append(f"run counted {counted} records, ingest produced {len(ingested)}")
+    if problems:
+        raise CoverageError("; ".join(problems))
+
+
 def evaluate(inputs: ReconInputs, result: MatchResult, truth: Truth) -> RunMetrics:
-    """Score `result` (a run over `inputs`) against `truth`."""
+    """Score `result` (a run over `inputs`) against `truth`. Raises `CoverageError` if the
+    records don't line up."""
+    check_coverage(inputs, result, truth)
     true_groups = {frozenset(m.members) for m in truth.matches}
     label, group = _truth_labels(truth)
     checker = AmbiguityChecker(inputs)
@@ -278,7 +311,10 @@ def evaluate(inputs: ReconInputs, result: MatchResult, truth: Truth) -> RunMetri
         right = [r for r in flagged_true if loop_flagged[r] == {ExceptionCategory(label[r])}]
         loop_exceptions = [e for e in result.exceptions if e.loop is loop]
 
-        justified = undetermined = 0
+        justified = unchecked_abstentions = 0
+        unchecked_accepts = sum(
+            1 for c in accepted_credits if ambiguity.get(c) is Ambiguity.UNDETERMINED
+        )
         if loop is Loop.B:
             for m in true_loop:
                 credits = [r.id for r in m.members if r.kind is RecordKind.BANK_CREDIT]
@@ -287,7 +323,8 @@ def evaluate(inputs: ReconInputs, result: MatchResult, truth: Truth) -> RunMetri
                 verdicts = {ambiguity.get(c) for c in credits}
                 if Ambiguity.AMBIGUOUS in verdicts:
                     justified += 1
-            undetermined = sum(1 for v in ambiguity.values() if v is Ambiguity.UNDETERMINED)
+                elif Ambiguity.UNDETERMINED in verdicts:
+                    unchecked_abstentions += 1
 
         loops.append(
             LoopMetrics(
@@ -309,8 +346,9 @@ def evaluate(inputs: ReconInputs, result: MatchResult, truth: Truth) -> RunMetri
                 value_matched=sum(_value_matched(p, inputs) for p in accepted),
                 value_at_risk=sum(e.amount_at_risk for e in loop_exceptions),
                 unsafe_accepts=len(unsafe) if loop is Loop.B else 0,
+                unchecked_accepts=unchecked_accepts,
                 justified_abstentions=justified,
-                undetermined=undetermined,
+                unchecked_abstentions=unchecked_abstentions,
             )
         )
 

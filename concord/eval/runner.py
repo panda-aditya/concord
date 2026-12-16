@@ -19,7 +19,13 @@ from pydantic import BaseModel, ConfigDict
 from concord import __version__
 from concord.eval.metrics import RunMetrics, evaluate
 from concord.eval.score import score
-from concord.match import MATCHER_VERSION, MatchConfig, inputs_from_texts, run_matcher
+from concord.match import (
+    ALL_STAGES,
+    MATCHER_VERSION,
+    MatchConfig,
+    inputs_from_texts,
+    run_matcher,
+)
 from concord.models import Stage
 from concord.synth import GENERATOR_VERSION, generate, preset_config
 from concord.synth.writer import dataset_texts
@@ -74,22 +80,27 @@ def _ms(start: int) -> int:
 
 
 def run_dataset(preset: str, seed: int, n: int, config: MatchConfig | None = None) -> DatasetRun:
+    """Score one dataset. `config` sets thresholds; the stages are the ablation's to choose,
+    so a config that restricts them is refused rather than silently overridden."""
     base = config or MatchConfig()
+    if base.stages != ALL_STAGES:
+        raise ValueError("run_dataset runs every ablation step itself; leave config.stages alone")
     started = time.perf_counter_ns()
     synth_config = preset_config(preset, n)
     dataset = generate(synth_config, seed)
     generate_ms = _ms(started)
 
     texts = dataset_texts(dataset)
-    started = time.perf_counter_ns()
-    inputs = inputs_from_texts(texts["ledger.csv"], texts["recon.json"], texts["bank.csv"])
-    ingest_ms = _ms(started)
-
     steps: list[AblationStep] = []
-    full_ms = 0
+    full_ms = ingest_ms = 0
     metrics: RunMetrics | None = None
     run_id = ""
     for name, stages in ABLATION:
+        # Fresh inputs per step: they cache indexes on first use, and a step must not get
+        # them for free from the one before.
+        started = time.perf_counter_ns()
+        inputs = inputs_from_texts(texts["ledger.csv"], texts["recon.json"], texts["bank.csv"])
+        step_ingest_ms = _ms(started)
         cfg = base.model_copy(update={"stages": stages})
         started = time.perf_counter_ns()
         result = run_matcher(inputs, cfg)
@@ -108,6 +119,7 @@ def run_dataset(preset: str, seed: int, n: int, config: MatchConfig | None = Non
         )
         if stages == ABLATION[-1][1]:
             full_ms = elapsed
+            ingest_ms = step_ingest_ms
             run_id = result.run_id
             metrics = evaluate(inputs, result, dataset.truth)
     assert metrics is not None

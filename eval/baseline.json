@@ -1,9 +1,13 @@
 {
+  "accepted": 1487,
+  "correct": 1487,
   "match_rate_bps": 9612,
   "n_orders": 500,
   "precision_bps": 10000,
   "preset": "realistic",
   "recall_bps": 9986,
+  "records": 3255,
+  "records_matched": 3129,
   "seeds": [
     {
       "match_rate_bps": 9621,
@@ -24,6 +28,7 @@
       "seed": 2
     }
   ],
+  "true_matches": 1489,
   "versions": {
     "code": "0.1.0",
     "generator": "4",

@@ -153,7 +153,9 @@ def preset_summary(runs: Sequence[DatasetRun]) -> dict[str, int]:
         "wrong": sum(len(r.metrics.wrong_matches) for r in runs),
         "unsafe": sum(len(r.metrics.unsafe_accepts) for r in runs),
         "justified_abstentions": _loop_total(runs, Loop.B, "justified_abstentions"),
-        "undetermined": _loop_total(runs, Loop.B, "undetermined"),
+        "unchecked_accepts": _loop_total(runs, Loop.B, "unchecked_accepts"),
+        "unchecked_abstentions": _loop_total(runs, Loop.B, "unchecked_abstentions"),
+        "missed_true_matches": _both(runs, "true_matches") - _both(runs, "correct"),
         "exception_precision_bps": bps(
             _both(runs, "flagged_true_exceptions"), _both(runs, "flagged_records")
         ),
@@ -202,12 +204,11 @@ def write_report(report: Report, out: Path, max_rows: int = 200) -> tuple[Path, 
 def render_markdown(report: Report, max_rows: int = 200) -> str:
     groups = by_preset(report)
     summaries = {p: preset_summary(runs) for p, runs in groups.items()}
-    seeds = report.seeds
-    seed_text = (
-        f"{seeds[0]}–{seeds[-1]}"
-        if seeds and list(seeds) == list(range(seeds[0], seeds[-1] + 1)) and len(seeds) > 1
-        else ", ".join(str(s) for s in seeds)
-    )
+    seeds = list(report.seeds)
+    contiguous = len(seeds) > 1 and seeds == list(range(seeds[0], seeds[-1] + 1))
+    seed_text = f"{seeds[0]}–{seeds[-1]}" if contiguous else ", ".join(str(s) for s in seeds)
+    seed_arg = f"{seeds[0]}-{seeds[-1]}" if contiguous else ",".join(str(s) for s in seeds)
+    rows_arg = "" if max_rows == 200 else f" --max-rows {max_rows}"
     lines: list[str] = []
     add = lines.append
 
@@ -247,8 +248,8 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
     add("")
     add(
         "Reproduce with `uv run concord eval --presets "
-        f"{','.join(report.presets)} --seeds {seed_text.replace('–', '-')} "
-        f"--n {report.n_orders}`. Every number except timings is identical on a rerun."
+        f"{','.join(report.presets)} --seeds {seed_arg} --n {report.n_orders}{rows_arg}`. "
+        "Every number except timings is identical on a rerun."
     )
     add("")
 
@@ -309,13 +310,20 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
         "**Unsafe accepts** are Loop B accepts of a bank credit that more than one set of "
         "settlements could pay, by the eval's own check (14-day window, no caps borrowed from "
         "the matcher), counted even when the pick is right. **Justified abstentions** are true "
-        "Loop B matches left unmatched because their credit is ambiguous."
+        "Loop B matches left unmatched because their credit is ambiguous. A credit with more "
+        "than 40 candidates is too crowded to count and is shown as unchecked, never as safe."
     )
     add("")
-    add("| Preset | Unsafe accepts | Justified abstentions | Too crowded to check |")
-    add("|---|---|---|---|")
+    add(
+        "| Preset | Unsafe accepts | Unchecked accepts | Justified abstentions | "
+        "Unchecked abstentions |"
+    )
+    add("|---|---|---|---|---|")
     for preset, s in summaries.items():
-        add(f"| {preset} | {s['unsafe']} | {s['justified_abstentions']} | {s['undetermined']} |")
+        add(
+            f"| {preset} | {s['unsafe']} | {s['unchecked_accepts']} | "
+            f"{s['justified_abstentions']} | {s['unchecked_abstentions']} |"
+        )
     add("")
 
     add("## Ablation")
@@ -429,18 +437,17 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
     rows.sort(key=lambda x: (-x[2].amount_at_risk, x[0], x[1], x[2].id))
     truth_counts: dict[str, int] = defaultdict(int)
     for _, _, u in rows:
-        key = (
-            "true exception"
-            if u.truth not in ("match", "mixed")
-            else ("missed match" if u.truth == "match" else "mixed")
-        )
+        key = u.truth if u.truth in ("match", "mixed") else "exception"
         truth_counts[key] += 1
+    missed = sum(s["missed_true_matches"] for s in summaries.values())
     add(
-        f"Every exception the runs left for a person: {len(rows):,} in total "
-        f"({truth_counts['true exception']:,} true exceptions, "
-        f"{truth_counts['missed match']:,} missed matches, {truth_counts['mixed']:,} mixed). "
-        "*Truth* is what ground truth says the records are: a category when they're a true "
-        "exception, `match` when they belong to a true match the matcher didn't take."
+        f"Every exception the runs left for a person: {len(rows):,} in total. "
+        f"{truth_counts['exception']:,} hold only true exceptions, "
+        f"{truth_counts['match']:,} hold only records of true matches the matcher didn't take, "
+        f"and {truth_counts['mixed']:,} hold both. In all, {missed:,} true matches were not "
+        "accepted; one missed match can leave more than one exception (a ledger entry and its "
+        "payment, say). *Truth* is a category when every record is a true exception of it, "
+        "`match` when every record belongs to a true match, otherwise `mixed`."
     )
     add("")
     by_category: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
@@ -494,8 +501,13 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
             )
     add("")
     unsafe = [(run.preset, run.seed, u) for run in report.runs for u in run.metrics.unsafe_accepts]
+    unchecked = sum(s["unchecked_accepts"] for s in summaries.values())
     if not unsafe:
-        add("No accept was unsafe.")
+        add(
+            "No accept was unsafe."
+            if unchecked == 0
+            else f"No checked accept was unsafe; {unchecked} accepts were too crowded to check."
+        )
     else:
         add(f"Unsafe accepts ({len(unsafe)}): ambiguous credits the matcher accepted anyway.")
         add("")

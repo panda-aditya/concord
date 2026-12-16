@@ -19,7 +19,7 @@ from concord.eval.ambiguity import (
 from concord.eval.metrics import evaluate
 from concord.eval.report import Report, render_markdown, rupees, write_report
 from concord.eval.runner import machine, run_dataset, versions
-from concord.match import MatchConfig, MatchResult, run_matcher
+from concord.match import MatchConfig, MatchResult, ReconInputs, run_matcher
 from concord.models import (
     ExceptionCategory,
     Loop,
@@ -375,14 +375,25 @@ def test_rupees_use_indian_grouping(paise: int, text: str) -> None:
     assert rupees(paise) == text
 
 
-def _baseline(precision: int, match_rate: int, recall: int = 9_000) -> gate.Baseline:
+def _baseline(
+    correct: int = 1_000,
+    accepted: int = 1_000,
+    matched: int = 9_600,
+    records: int = 10_000,
+    true_matches: int = 1_100,
+) -> gate.Baseline:
     return gate.Baseline(
         preset=gate.PRESET,
         n_orders=gate.N_ORDERS,
         versions={"code": "0"},
-        precision_bps=precision,
-        recall_bps=recall,
-        match_rate_bps=match_rate,
+        accepted=accepted,
+        correct=correct,
+        true_matches=true_matches,
+        records=records,
+        records_matched=matched,
+        precision_bps=0,
+        recall_bps=0,
+        match_rate_bps=0,
         seeds=tuple(
             gate.BaselineSeed(seed=s, precision_bps=0, recall_bps=0, match_rate_bps=0)
             for s in gate.SEEDS
@@ -391,15 +402,28 @@ def _baseline(precision: int, match_rate: int, recall: int = 9_000) -> gate.Base
 
 
 def test_gate_fails_only_on_a_fall_of_more_than_one_point() -> None:
-    committed = _baseline(10_000, 9_600)
-    assert gate.compare(_baseline(9_900, 9_500), committed)[0]
-    assert gate.compare(_baseline(10_000, 9_700, recall=1), committed)[0]
-    assert not gate.compare(_baseline(9_899, 9_600), committed)[0]
-    ok, lines = gate.compare(_baseline(10_000, 9_499), committed)
+    committed = _baseline()
+    assert gate.compare(_baseline(correct=990, matched=9_500), committed)[0]
+    assert gate.compare(_baseline(true_matches=10**6, matched=9_700), committed)[0]
+    assert not gate.compare(_baseline(correct=989), committed)[0]
+    ok, lines = gate.compare(_baseline(matched=9_499), committed)
     assert not ok
     assert any("match rate" in line and "FAIL" in line for line in lines)
     other_seeds = committed.model_copy(update={"seeds": committed.seeds[:1]})
-    assert not gate.compare(_baseline(10_000, 9_600), other_seeds)[0]
+    assert not gate.compare(_baseline(), other_seeds)[0]
+
+
+def test_gate_compares_exact_fractions_not_rounded_rates() -> None:
+    # 3,152 -> 3,119 of 3,279 is a fall of 1.0064 points; floored rates (96.12% -> 95.12%)
+    # would show exactly 1.00 and pass.
+    then = _baseline(matched=3_152, records=3_279)
+    assert not gate.compare(_baseline(matched=3_119, records=3_279), then)[0]
+    assert gate.compare(_baseline(matched=3_120, records=3_279), then)[0]
+
+
+def test_gate_fails_when_nothing_was_counted() -> None:
+    empty = _baseline(correct=0, accepted=0, matched=0, records=0)
+    assert not gate.compare(empty, _baseline())[0]
 
 
 def test_committed_baseline_matches_the_ci_eval_settings() -> None:
@@ -429,3 +453,112 @@ def test_eval_command_writes_both_files(tmp_path: Path, capsys: pytest.CaptureFi
 def test_as_of_is_recorded() -> None:
     run = run_dataset("realistic", 1, 60)
     assert run.as_of is None or date.fromisoformat(run.as_of)
+
+
+# Review findings ------------------------------------------------------------------------------
+
+
+def test_utr_case_and_reference_column_still_pin_the_set() -> None:
+    settlements = (
+        settlement("s1", 100, utr="UTRAAAA00000001"),
+        settlement("s2", 200, utr="UTRAAAA00000002"),
+        settlement("s3", 300, utr="1793945598s2a9tw"),
+    )
+    upper = inputs(
+        settlements=settlements,
+        bank=(credit("c1", 300, narration="NEFT-1793945598S2A9TW-RAZORPAY"),),
+    )
+    assert AmbiguityChecker(upper).check(upper.bank_by_id["c1"]).verdict is Ambiguity.UNIQUE
+    # The bank's reference column wins `utr_extracted`, but the narration still names s3.
+    elsewhere = inputs(
+        settlements=settlements,
+        bank=(
+            credit("c1", 300, narration="NEFT-1793945598S2A9TW-RAZORPAY", ref="IMPS998877665544"),
+        ),
+    )
+    assert elsewhere.bank_by_id["c1"].utr_extracted == "IMPS998877665544"
+    verdict = AmbiguityChecker(elsewhere).check(elsewhere.bank_by_id["c1"]).verdict
+    assert verdict is Ambiguity.UNIQUE
+
+
+def test_a_utr_two_settlements_share_identifies_neither() -> None:
+    inp = inputs(
+        settlements=(
+            settlement("s1", 300, utr="UTRAAAA00000001"),
+            settlement("s2", 300, utr="UTRAAAA00000001"),
+        ),
+        bank=(credit("c1", 300, narration="NEFT-UTRAAAA00000001-RAZORPAY"),),
+    )
+    assert AmbiguityChecker(inp).check(inp.bank_by_id["c1"]).verdict is Ambiguity.AMBIGUOUS
+
+
+def test_scoring_refuses_records_that_dont_line_up_with_truth() -> None:
+    from concord.eval.metrics import CoverageError
+
+    full = inputs(
+        settlements=(settlement("s1", 300, utr="UTRAAAA00000001"),),
+        bank=(credit("c1", 300),),
+    )
+    t = truth(matches=(b_match("m1", ref(S, "s1"), ref(C, "c1")),))
+    empty = inputs()
+    with pytest.raises(CoverageError, match="no records"):
+        evaluate(empty, run_matcher(empty), t)
+    dropped = inputs(settlements=full.settlements)
+    with pytest.raises(CoverageError, match="not ingested"):
+        evaluate(dropped, run_matcher(dropped), t)
+    with pytest.raises(CoverageError, match="not in ground truth"):
+        evaluate(full, run_matcher(full), truth(matches=(b_match("m1", ref(S, "s1")),)))
+    assert evaluate(full, run_matcher(full), t).precision_bps == 10_000
+
+
+def test_an_accept_too_crowded_to_check_is_reported_as_unchecked() -> None:
+    tiny = tuple(
+        settlement(f"t{i}", 1, utr=f"UTRCCCC{i:08d}", day=-12) for i in range(MAX_POOL + 1)
+    )
+    inp = inputs(
+        settlements=(settlement("s1", 100, utr="UTRAAAA00000001"), *tiny),
+        bank=(credit("c1", 100),),
+    )
+    result = run_matcher(inp)
+    assert [set(p.members) for p in result.accepted] == [{ref(S, "s1"), ref(C, "c1")}]
+    t = truth(
+        matches=(b_match("m1", ref(S, "s1"), ref(C, "c1")),),
+        exceptions=tuple(
+            b_exc(f"x{i}", ExceptionCategory.UNSETTLED, ref(S, f"t{i}")) for i in range(len(tiny))
+        ),
+    )
+    loop_b = evaluate(inp, result, t).loops[1]
+    assert (loop_b.unsafe_accepts, loop_b.unchecked_accepts) == (0, 1)
+
+
+def test_run_dataset_refuses_a_stage_restricted_config() -> None:
+    from concord.models import Stage
+
+    with pytest.raises(ValueError, match="stages"):
+        run_dataset("easy", 0, 60, MatchConfig(stages=(Stage.S1,)))
+
+
+def test_each_ablation_step_ingests_its_own_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    import concord.eval.runner as runner
+
+    built: list[int] = []
+    real = runner.inputs_from_texts
+
+    def counting(ledger: str, recon: str, bank: str) -> ReconInputs:
+        made = real(ledger, recon, bank)
+        built.append(id(made))
+        return made
+
+    monkeypatch.setattr(runner, "inputs_from_texts", counting)
+    run_dataset("easy", 0, 60)
+    assert len(set(built)) == len(runner.ABLATION)
+
+
+def test_report_counts_missed_matches_and_reproduces_exactly() -> None:
+    runs = (run_dataset("hard", 0, 120), run_dataset("hard", 2, 120))
+    report = _report(runs, ("hard",), (0, 2))
+    md = render_markdown(report, max_rows=5)
+    missed = sum(lp.true_matches - lp.correct for r in runs for lp in r.metrics.loops)
+    assert f"In all, {missed:,} true matches were not accepted" in md
+    assert "--seeds 0,2 --n 120 --max-rows 5`" in md
+    assert "--max-rows" not in render_markdown(report, max_rows=200).split("## Headline")[0]

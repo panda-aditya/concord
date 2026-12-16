@@ -8,16 +8,18 @@ one is a *justified abstention*.
 
 Candidates are processed settlements (they have a UTR) with a positive amount, dated 0 to
 `EVAL_WINDOW_DAYS` days before the credit's value date. The only identity evidence the eval
-honours is an exact UTR: a settlement whose UTR another credit carries exactly is that credit's,
-so it isn't a candidate here; and if this credit carries a settlement's UTR exactly, every set
-must include that settlement.
+honours is an exact UTR, compared after normalising case and separators, found anywhere in the
+credit's narration or reference column. A settlement another credit names that way is that
+credit's, so it isn't a candidate here; a settlement this credit names must be in every set. A
+UTR that two settlements share identifies neither, so it counts for nothing.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
 
+from concord.ingest.narration import normalise_utr, utr_candidates
 from concord.match.inputs import ReconInputs, ist_date
 from concord.models import BankCredit, Settlement
 
@@ -84,52 +86,65 @@ class AmbiguityChecker:
         self._payable: list[Settlement] = [
             s for s in inputs.settlements if s.utr is not None and s.amount > 0
         ]
+        by_utr: dict[str, list[Settlement]] = defaultdict(list)
+        for s in inputs.settlements:
+            if s.utr is not None:
+                by_utr[normalise_utr(s.utr)].append(s)
+        # A UTR identifies a settlement only if no other settlement carries it too.
         self._by_utr: dict[str, Settlement] = {
-            s.utr: s for s in inputs.settlements if s.utr is not None
+            utr: group[0] for utr, group in by_utr.items() if len(group) == 1
         }
-        # Exact UTR identity: the credit that carries a settlement's UTR owns that settlement.
-        self._owner: dict[str, str] = {}
-        for credit in sorted(inputs.bank, key=lambda c: c.id):
-            utr = credit.utr_extracted
-            if utr is not None and utr in self._by_utr:
-                self._owner.setdefault(self._by_utr[utr].id, credit.id)
+        self._named: dict[str, frozenset[str]] = {
+            c.id: frozenset(self._by_utr[token].id for token in _tokens(c) if token in self._by_utr)
+            for c in inputs.bank
+        }
+        self._named_by: dict[str, set[str]] = defaultdict(set)
+        for credit_id, settlement_ids in self._named.items():
+            for sid in settlement_ids:
+                self._named_by[sid].add(credit_id)
 
     def check(self, credit: BankCredit) -> CreditAmbiguity:
         earliest = credit.value_date - timedelta(days=EVAL_WINDOW_DAYS)
-        anchor: Settlement | None = None
-        if credit.utr_extracted is not None:
-            anchor = self._by_utr.get(credit.utr_extracted)
-        pool: list[Settlement] = []
-        for s in self._payable:
-            if not earliest <= ist_date(s.created_at) <= credit.value_date:
-                continue
-            if anchor is not None and s.id == anchor.id:
-                continue
-            owner = self._owner.get(s.id)
-            if owner is not None and owner != credit.id:
-                continue
-            pool.append(s)
 
-        target = credit.amount
-        if anchor is not None:
-            in_window = anchor.amount > 0 and anchor.utr is not None
-            in_window = in_window and earliest <= ist_date(anchor.created_at) <= credit.value_date
-            if not in_window:
-                return CreditAmbiguity(credit.id, Ambiguity.NONE, len(pool))
-            target -= anchor.amount
-            if target == 0:
-                # The anchor alone fits; any other set would have to sum to zero, and amounts
-                # are positive, so this is unique.
-                return CreditAmbiguity(credit.id, Ambiguity.UNIQUE, len(pool) + 1)
-            if target < 0:
-                return CreditAmbiguity(credit.id, Ambiguity.NONE, len(pool) + 1)
+        def in_window(s: Settlement) -> bool:
+            return earliest <= ist_date(s.created_at) <= credit.value_date
 
+        anchor_ids = self._named.get(credit.id, frozenset())
+        anchors = [s for s in self._payable if s.id in anchor_ids]
+        if len(anchors) != len(anchor_ids) or not all(in_window(s) for s in anchors):
+            # The credit names a settlement it can't be paying: unprocessed, netting to zero
+            # or less, or outside the window.
+            return CreditAmbiguity(credit.id, Ambiguity.NONE, len(anchor_ids))
+
+        pool = [
+            s
+            for s in self._payable
+            if s.id not in anchor_ids
+            and in_window(s)
+            and not (self._named_by.get(s.id, set()) - {credit.id})
+        ]
+        target = credit.amount - sum(s.amount for s in anchors)
         amounts = sorted(s.amount for s in pool if s.amount <= target)
-        candidates = len(amounts) + (1 if anchor is not None else 0)
+        candidates = len(amounts) + len(anchors)
+        if target < 0 or (target == 0 and not anchors):
+            return CreditAmbiguity(credit.id, Ambiguity.NONE, candidates)
+        if target == 0:
+            # The anchors alone fit; any other set would need extra settlements summing to
+            # zero, and every candidate is positive.
+            return CreditAmbiguity(credit.id, Ambiguity.UNIQUE, candidates)
         if len(amounts) > MAX_POOL:
             return CreditAmbiguity(credit.id, Ambiguity.UNDETERMINED, candidates)
-        if target <= 0:
-            return CreditAmbiguity(credit.id, Ambiguity.NONE, candidates)
         fits = count_fits(amounts, target)
         verdict = {0: Ambiguity.NONE, 1: Ambiguity.UNIQUE}.get(fits, Ambiguity.AMBIGUOUS)
         return CreditAmbiguity(credit.id, verdict, candidates)
+
+
+def _tokens(credit: BankCredit) -> set[str]:
+    """Every UTR-like token in the credit's narration and any other column of its bank row
+    (the reference column's name depends on the bank's format), normalised."""
+    tokens = set(utr_candidates(credit.narration))
+    for value in credit.raw.values():
+        tokens.update(utr_candidates(value))
+    if credit.utr_extracted:
+        tokens.add(normalise_utr(credit.utr_extracted))
+    return tokens

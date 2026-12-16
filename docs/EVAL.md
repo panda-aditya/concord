@@ -50,7 +50,7 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 |---|---|
 | Match precision | exactly-correct accepted matches ÷ accepted matches |
 | Match recall | ground-truth groups accepted exactly ÷ ground-truth groups |
-| Match rate | records reconciled automatically ÷ all records (the Track 04 headline), per source and overall |
+| Match rate | records reconciled automatically ÷ all records (the Track 04 headline), per loop and overall |
 | Exception precision / recall | over records: flagged records that are true exceptions ÷ flagged records, and flagged true exceptions ÷ true exceptions; overall, per loop and per category. A record is flagged if it's in any exception |
 | Category accuracy | flagged true exceptions whose every assigned category is the true one ÷ flagged true exceptions (strict: a record in two clusters with different categories isn't right) |
 | Throughput | records per second end to end (ingest plus all stages, one core), and matcher time for each cumulative ablation step, with the machine stated |
@@ -63,7 +63,7 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 | Mean steps | mean agent steps per exception |
 | Value | ₹ reconciled automatically (ledger amount of Loop A matches plus bank credit of Loop B matches) vs ₹ at risk in exceptions (computed in paise, shown in ₹) |
 
-Every metric is reported per loop, per difficulty preset and per seed, with mean and min across seeds.
+`report.json` has every metric per seed and per loop. The markdown pools them per preset (counts summed over seeds, then divided) and per loop, shows the worst seed beside precision and match rate, and has a per-seed summary table. Scoring refuses to run if the ingested records aren't exactly the records ground truth partitions, so a dropped row can't flatter a ratio.
 
 ## Experiments
 
@@ -115,21 +115,21 @@ The match rate column runs all three stages. The S1-only and S1+S2 columns are t
 
 ## Phase 4 results (held-out seeds)
 
-The full report is [docs/results/phase-4-heldout.md](results/phase-4-heldout.md): every metric above, per loop, per preset and per seed, the ablation, the funnel, the category table, the unresolved exceptions (22,727, summarised by category, the largest 150 listed) and every failure. It covers 4 presets × seeds 100–119 × 2,000 orders (80 datasets, 350,126 records), deterministic stages only. These seeds were never used to tune anything; the matcher's settings were fixed in Phase 3. `report.json` (6.6 MB) is not committed; `uv run concord eval --presets easy,realistic,hard,adversarial --seeds 100-119 --n 2000` regenerates it with identical numbers.
+The full report is [docs/results/phase-4-heldout.md](results/phase-4-heldout.md): the metrics above per preset and per loop, a per-seed summary, the ablation, the funnel, the category table, the unresolved exceptions (22,727, summarised by category, the largest 150 listed) and every failure. It covers 4 presets × seeds 100–119 × 2,000 orders (80 datasets, 350,126 records), deterministic stages only. These seeds were never used to tune anything; the matcher's settings were fixed in Phase 3. `report.json` (6.6 MB) is not committed; `uv run concord eval --presets easy,realistic,hard,adversarial --seeds 100-119 --n 2000 --max-rows 150` regenerates it, and every number in it, except the timings.
 
 | Preset | Precision (worst seed) | Recall | Match rate (worst seed) | Ceiling | Wrong accepts | Unsafe accepts | Exceptions / 1k records | Records / s |
 |---|---|---|---|---|---|---|---|---|
-| easy | 100.00% (100.00%) | 100.00% | 98.98% (98.67%) | 98.98% | 0 | 0 | 9 | 9,943 |
-| realistic | 100.00% (100.00%) | 99.88% | 96.29% (95.84%) | 96.40% | 0 | 0 | 27 | 9,107 |
-| hard | 99.99% (99.94%) | 98.82% | 90.74% (89.84%) | 91.80% | 1 | 0 | 70 | 4,684 |
-| adversarial | 99.99% (99.93%) | 94.92% | 80.71% (79.13%) | 84.87% | 2 | 0 | 149 | 2,689 |
+| easy | 100.00% (100.00%) | 100.00% | 98.98% (98.67%) | 98.98% | 0 | 0 | 9 | 11,028 |
+| realistic | 100.00% (100.00%) | 99.88% | 96.29% (95.84%) | 96.40% | 0 | 0 | 27 | 10,080 |
+| hard | 99.99% (99.94%) | 98.82% | 90.74% (89.84%) | 91.80% | 1 | 0 | 70 | 6,364 |
+| adversarial | 99.99% (99.93%) | 94.92% | 80.71% (79.13%) | 84.87% | 2 | 0 | 149 | 2,991 |
 
 - **Held-out numbers track the tuning seeds** (Phase 3 table above) to within half a point on every preset (`adversarial` moved most: 80.23% on tuning seeds, 80.71% held out), so the Phase 3 numbers weren't an artefact of the seeds they were checked on.
 - **All three wrong accepts are the known Loop A residual risk** (ADR-016): an unpaid ledger entry and an unbooked payment whose receipts are one character apart, paired by `receipt_edit1`. There's one on `hard` (seed 115) and two on `adversarial` (seeds 100 and 103). Loop B made no wrong accept.
 - **Unsafe accepts are 0, but that's a weak claim on this data.** The eval's ambiguity check is live (5–14 candidate settlements per credit; every accepted credit has exactly one fitting set), but the generator doesn't produce ties: a settlement total is the sum of many odd paise amounts, so two sets almost never add up to the same paise. Ties are covered by unit and golden tests. A generator knob that makes them (fixed-price products, round settlement totals) is needed before this metric can say much.
-- **Exception recall is ≥ 99.96%** on every loop and preset: true exceptions almost never get auto-matched. Exception precision falls with difficulty (Loop A: 100% on `easy`, 77.75% on `adversarial`) because the matcher leaves true matches for review rather than guess; those are the 3,489 "missed match" rows in the unresolved table.
+- **Exception recall is ≥ 99.96%** on every loop and preset: true exceptions almost never get auto-matched. Exception precision falls with difficulty (Loop A: 100% on `easy`, 77.75% on `adversarial`) because the matcher leaves true matches for review rather than guess: 2,085 true matches weren't accepted, leaving 3,489 exceptions that hold only their records (a missed ledger entry and payment leave one each).
 - **S2 does most of the work after S1.** On `adversarial`, S1 alone reaches 39.68%, S1+S2 78.45% and S3 adds 2.26 points through batched Loop B credits. S3 never fires in Loop A, which has no many-to-many cases left after S2.
-- Timings are from an AMD Ryzen 9 8945HS laptop (16 logical CPUs, Windows 11, Python 3.12), one core, end to end including ingest.
+- Timings are from an AMD Ryzen 9 8945HS laptop (16 logical CPUs, Windows 11, Python 3.12), one core, end to end including ingest. They vary between runs: the same report run earlier, alongside other work, came out 10–36% slower depending on the preset.
 
 ## Targets (from the plan)
 

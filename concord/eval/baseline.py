@@ -19,7 +19,7 @@ PRESET = "realistic"
 SEEDS = (0, 1, 2)
 N_ORDERS = 500
 TOLERANCE_BPS = 100
-GATED = ("precision_bps", "match_rate_bps")
+GATED = ("precision", "match rate")
 """Metrics a fall in which fails the build. Recall is reported but not gated."""
 
 
@@ -38,10 +38,26 @@ class Baseline(BaseModel):
     preset: str
     n_orders: int
     versions: dict[str, str]
+    accepted: int
+    correct: int
+    true_matches: int
+    records: int
+    records_matched: int
+    """Pooled counts over the seeds. The gate compares these exactly; the basis points below
+    are rounded down and only for reading."""
     precision_bps: int
     recall_bps: int
     match_rate_bps: int
     seeds: tuple[BaselineSeed, ...]
+
+    def ratio(self, metric: str) -> tuple[int, int]:
+        """`(numerator, denominator)` of a pooled metric; 0/0 counts as 1/1, like `bps`."""
+        num, den = {
+            "precision": (self.correct, self.accepted),
+            "recall": (self.correct, self.true_matches),
+            "match rate": (self.records_matched, self.records),
+        }[metric]
+        return (1, 1) if den == 0 else (num, den)
 
 
 def measure() -> Baseline:
@@ -57,6 +73,11 @@ def baseline_from(runs: list[DatasetRun]) -> Baseline:
         preset=PRESET,
         n_orders=N_ORDERS,
         versions=versions(),
+        accepted=total("accepted"),
+        correct=total("correct"),
+        true_matches=total("true_matches"),
+        records=total("records"),
+        records_matched=total("records_matched"),
         precision_bps=bps(total("correct"), total("accepted")),
         recall_bps=bps(total("correct"), total("true_matches")),
         match_rate_bps=bps(total("records_matched"), total("records")),
@@ -82,6 +103,14 @@ def save(baseline: Baseline, path: Path) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def fell_too_far(now: tuple[int, int], then: tuple[int, int]) -> bool:
+    """Whether `now` is more than `TOLERANCE_BPS` below `then`, exactly (no rounding):
+    a/b < c/d - t/10000  <=>  10000*a*d < (10000*c - t*d)*b."""
+    a, b = now
+    c, d = then
+    return 10_000 * a * d < (10_000 * c - TOLERANCE_BPS * d) * b
+
+
 def compare(current: Baseline, committed: Baseline) -> tuple[bool, list[str]]:
     """Whether `current` passes against `committed`, and a line per metric saying why."""
     ok = True
@@ -93,23 +122,29 @@ def compare(current: Baseline, committed: Baseline) -> tuple[bool, list[str]]:
         ]
     if [s.seed for s in current.seeds] != [s.seed for s in committed.seeds]:
         return False, ["baseline seeds differ from the CI eval's seeds"]
-    for field in ("precision_bps", "recall_bps", "match_rate_bps"):
-        now = int(getattr(current, field))
-        then = int(getattr(committed, field))
-        change = now - then
-        name = field.removesuffix("_bps").replace("_", " ")
+    if current.records == 0:
+        return False, ["the CI eval produced no records"]
+    for metric in ("precision", "recall", "match rate"):
+        now, then = current.ratio(metric), committed.ratio(metric)
+        gated = metric in GATED
+        # Exact comparison of the fractions; the basis points are only for the message.
+        lower = now[0] * then[1] < then[0] * now[1]
+        higher = now[0] * then[1] > then[0] * now[1]
         verdict = "ok"
-        if field in GATED and change < -TOLERANCE_BPS:
+        if gated and fell_too_far(now, then):
             verdict = "FAIL: fell more than 1 percentage point"
             ok = False
-        elif change < 0:
-            verdict = "fell, within tolerance" if field in GATED else "fell (not gated)"
-        elif change > 0:
+        elif lower:
+            verdict = "fell, within tolerance" if gated else "fell (not gated)"
+        elif higher:
             verdict = "rose"
+        now_bps, then_bps = bps(*now), bps(*then)
+        change = now_bps - then_bps
         sign = "+" if change >= 0 else "-"
         points = f"{sign}{abs(change) // 100}.{abs(change) % 100:02d} pp"
         lines.append(
-            f"{name}: {format_bps(now)} vs baseline {format_bps(then)} ({points}) {verdict}"
+            f"{metric}: {format_bps(now_bps)} vs baseline {format_bps(then_bps)} "
+            f"({points}) {verdict}"
         )
     if current.versions != committed.versions:
         lines.append(f"versions changed: {committed.versions} -> {current.versions}")

@@ -20,10 +20,10 @@ Deterministic stages only (no agent yet), on 20 held-out synthetic datasets per 
 
 | Preset | Precision | Match rate | Ceiling | Wrong accepts | Records / s |
 |---|---|---|---|---|---|
-| easy | 100.00% | 98.98% | 98.98% | 0 | 9,943 |
-| realistic | 100.00% | 96.29% | 96.40% | 0 | 9,107 |
-| hard | 99.99% | 90.74% | 91.80% | 1 | 4,684 |
-| adversarial | 99.99% | 80.71% | 84.87% | 2 | 2,689 |
+| easy | 100.00% | 98.98% | 98.98% | 0 | 11,028 |
+| realistic | 100.00% | 96.29% | 96.40% | 0 | 10,080 |
+| hard | 99.99% | 90.74% | 91.80% | 1 | 6,364 |
+| adversarial | 99.99% | 80.71% | 84.87% | 2 | 2,991 |
 
 The ceiling is the share of records that truly belong to a match; everything above it is a genuine exception that should go to a person. The gap between match rate and ceiling is what the agent (Phase 5) is for.
 
