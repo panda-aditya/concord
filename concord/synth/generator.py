@@ -45,7 +45,7 @@ from concord.synth.calendar import BusinessCalendar
 from concord.synth.config import SynthConfig
 from concord.synth.truth import Truth, TruthDuplicate, TruthException, TruthMatch, TruthMeta
 
-GENERATOR_VERSION = "3"
+GENERATOR_VERSION = "4"
 
 _BASE62 = string.digits + string.ascii_letters
 _UTR_TAIL = string.ascii_lowercase + string.digits
@@ -259,12 +259,15 @@ class _Generator:
         )
 
     def refund(self, pay: _Draft, amount: int) -> _Draft | None:
+        # The id is drawn even when the refund is after the snapshot day, so ids of later
+        # entities don't depend on the snapshot day.
+        entity_id = self.new_id("rfnd_")
         days = self.rng("refunds").randint(1, 10)
         created = self.follow_up(pay.created_at, days, "refunds")
         if created is None:
             return None
         return _Draft(
-            entity_id=self.new_id("rfnd_"),
+            entity_id=entity_id,
             type=TxnType.REFUND,
             amount=amount,
             credit=0,
@@ -282,6 +285,7 @@ class _Generator:
     def dispute_adjustment(
         self, pay: _Draft, dispute_id: str, after: datetime, hold: bool
     ) -> _Draft | None:
+        entity_id = self.new_id("adj_")
         r = self.rng("disputes")
         days = r.randint(3, 15) if hold else r.randint(5, 20)
         created = self.follow_up(after, days, "disputes")
@@ -289,7 +293,7 @@ class _Generator:
             return None
         verb = "Dispute hold" if hold else "Dispute won, funds released"
         return _Draft(
-            entity_id=self.new_id("adj_"),
+            entity_id=entity_id,
             type=TxnType.ADJUSTMENT,
             amount=pay.amount,
             credit=0 if hold else pay.amount,
@@ -415,31 +419,43 @@ class _Generator:
                 )
                 continue
 
-            maybe_refunds = [self.refund(p, p.amount) for p in pays] if full_refund else []
-            refunds = [x for x in maybe_refunds if x is not None]
-            if full_refund and len(refunds) == len(pays):
+            # The order's fate is fixed before the snapshot day is applied: a refund dated after
+            # it hasn't happened yet, but nothing else happens in its place. So a later snapshot
+            # only ever adds events to an earlier one.
+            if full_refund:
+                refunds = [x for x in (self.refund(p, p.amount) for p in pays) if x is not None]
                 self.drafts.extend(refunds)
                 members += [self.txn_ref(x) for x in refunds]
-                book(0, LedgerStatus.CANCELLED, {"refunded": format_rupees(amount)})
+                refunded = sum(x.amount for x in refunds)
+                if refunded == amount:
+                    book(0, LedgerStatus.CANCELLED, {"refunded": format_rupees(amount)})
+                elif refunded:
+                    # Some legs of a split payment are refunded so far: book what's refunded.
+                    book(
+                        amount - refunded,
+                        LedgerStatus.PAID,
+                        {"refunded": format_rupees(refunded)},
+                    )
+                else:
+                    book(amount, LedgerStatus.PAID, {})
                 self.matches_a.append((ledger_ref, *members))
                 continue
 
             first = pays[0]
             share = self.rng("refunds").randint(1, 9)
             refund_amount = max(100, (first.amount * share // 10) // 100 * 100)
-            refund = (
-                self.refund(first, refund_amount)
-                if partial_refund and first.amount >= 200
-                else None
-            )
-            if refund is not None:
-                self.drafts.append(refund)
-                members.append(self.txn_ref(refund))
-                book(
-                    amount - refund_amount,
-                    LedgerStatus.PAID,
-                    {"refunded": format_rupees(refund_amount)},
-                )
+            if partial_refund and first.amount >= 200:
+                refund = self.refund(first, refund_amount)
+                if refund is None:
+                    book(amount, LedgerStatus.PAID, {})
+                else:
+                    self.drafts.append(refund)
+                    members.append(self.txn_ref(refund))
+                    book(
+                        amount - refund_amount,
+                        LedgerStatus.PAID,
+                        {"refunded": format_rupees(refund_amount)},
+                    )
                 self.matches_a.append((ledger_ref, *members))
                 continue
 
@@ -657,28 +673,48 @@ class _Generator:
         return text, ref
 
     def bank_items(self, settlements: list[Settlement]) -> list[_BankItem]:
+        """Statement lines.
+
+        Each payout draws whether it waits for the next settlement and goes out together with
+        it (up to four settlements). Batches run over every settlement that will be paid out
+        (positive amount), processed by the snapshot day or not, and a batch is on the
+        statement only if its value date is on or before the snapshot day. A payout waiting
+        for a settlement that doesn't exist yet is in transit. So a later snapshot only adds
+        lines to an earlier one.
+        """
         noise = self.noise
-        processed = sorted(
-            (s for s in settlements if s.utr is not None), key=lambda s: (s.created_at, s.id)
+        payable = sorted(
+            (s for s in settlements if s.amount > 0), key=lambda s: (s.created_at, s.id)
         )
+        if not payable:
+            return []
         items: list[_BankItem] = []
+        payout_days: list[date] = []
         i = 0
-        while i < len(processed):
-            batch = [processed[i]]
+        while i < len(payable):
+            batch = [payable[i]]
             i += 1
-            while i < len(processed) and len(batch) < 4:
-                self.enter(f"batch:{processed[i].id}")
+            waiting = False
+            while len(batch) < 4:
+                self.enter(f"batch:{batch[-1].id}")
                 if not self.chance("batching", noise.batching_rate):
                     break
-                batch.append(processed[i])
+                if i == len(payable):
+                    # Nothing to wait for in the full history; at a snapshot, the next
+                    # settlement just hasn't happened yet.
+                    waiting = self.as_of is not None
+                    break
+                batch.append(payable[i])
                 i += 1
             self.enter(f"bank:{batch[0].id}")
             settle_day = self.ist_date(batch[-1].created_at)
             lag = self.rng("lag").randint(0, noise.date_lag_days)
             value_date = self.cal.add_business_days(settle_day, lag)
+            payout_days.append(value_date)
             amount = sum(s.amount for s in batch)
-            if self.as_of is not None and value_date > self.as_of:
-                for s in batch:
+            if self.as_of is not None and (waiting or value_date > self.as_of):
+                # Members not processed yet already have their own exception.
+                for s in (s for s in batch if s.utr is not None):
                     self.exception(
                         Loop.B,
                         ExceptionCategory.UNSETTLED,
@@ -720,13 +756,9 @@ class _Generator:
                 )
             )
 
-        if not items:
-            return items
-        first_day = min(it.line.value_date for it in items)
-        last_day = max(it.line.value_date for it in items)
-        if self.as_of is not None:
-            last_day = max(last_day, self.as_of)
-        for settlement in processed:
+        first_day = min(payout_days)
+        last_day = self.as_of if self.as_of is not None else max(payout_days)
+        for settlement in payable:
             self.enter(f"stray:{settlement.id}")
             r = self.rng("stray")
             if r.random() >= noise.orphan_rate:

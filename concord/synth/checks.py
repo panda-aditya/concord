@@ -9,7 +9,9 @@
 - settlements derived from recon rows equal the generator's settlements (the settlement
   invariant), and every payment row satisfies `credit == amount - fee` with fee and GST
   consistent with the configured rates;
-- unexplained deductions equal the gap between settlements and the bank credit.
+- unexplained deductions equal the gap between settlements and the bank credit;
+- nothing in the exports (ledger rows, recon rows, settlements, any statement line) is dated
+  after the snapshot day.
 """
 
 from collections import Counter
@@ -20,6 +22,7 @@ from concord.ingest import (
     IST,
     derive_settlements,
     parse_bank_csv,
+    parse_bank_lines,
     parse_ledger_csv,
     parse_recon_json,
 )
@@ -64,21 +67,24 @@ def check_dataset(dataset: SynthDataset) -> list[str]:
 
     truth = dataset.truth
     dropped = Counter(
-        [
-            (RecordKind.LEDGER, d.dropped_id, d.dropped_index, d.kept_index)
-            for d in ledger.duplicates
-        ]
-        + [
-            (RecordKind.RAZORPAY_TXN, d.dropped_id, d.dropped_index, d.kept_index)
-            for d in recon.duplicates
-        ]
-        + [
-            (RecordKind.BANK_CREDIT, d.dropped_id, d.dropped_index, d.kept_index)
-            for d in bank.duplicates
-        ]
+        (kind, d.dropped_id, d.dropped_index, kind, d.kept_id, d.kept_index)
+        for kind, found in (
+            (RecordKind.LEDGER, ledger.duplicates),
+            (RecordKind.RAZORPAY_TXN, recon.duplicates),
+            (RecordKind.BANK_CREDIT, bank.duplicates),
+        )
+        for d in found
     )
     expected = Counter(
-        (d.record.kind, d.record.id, d.index, d.duplicate_of_index) for d in truth.duplicates
+        (
+            d.record.kind,
+            d.record.id,
+            d.index,
+            d.duplicate_of.kind,
+            d.duplicate_of.id,
+            d.duplicate_of_index,
+        )
+        for d in truth.duplicates
     )
     if dropped != expected:
         problems.append(f"duplicates dropped by ingest {dropped} != truth {expected}")
@@ -109,7 +115,13 @@ def check_dataset(dataset: SynthDataset) -> list[str]:
     if unknown:
         problems.append(f"{len(unknown)} truth records not present in the files")
 
+    def present(loop: Loop, refs: Iterable[RecordRef]) -> bool:
+        """Whether every record exists; groups that name a missing one are reported above."""
+        return all(ref in universe[loop] for ref in refs)
+
     for match in truth.matches:
+        if not present(match.loop, match.members):
+            continue
         if match.loop is Loop.A:
             ledger_amount = sum(
                 ledger_by_id[r.id].amount_due for r in match.members if r.kind is RecordKind.LEDGER
@@ -134,6 +146,8 @@ def check_dataset(dataset: SynthDataset) -> list[str]:
                 problems.append(f"{match.id}: settlements {settled} != bank {credited}")
 
     for exc in truth.exceptions:
+        if not present(exc.loop, exc.records):
+            continue
         if exc.category is ExceptionCategory.UNSETTLED:
             net = sum(settlement_by_id[r.id].amount for r in exc.records)
             if abs(net) != exc.amount_at_risk:
@@ -164,7 +178,10 @@ def check_dataset(dataset: SynthDataset) -> list[str]:
 
     as_of = truth.meta.as_of
     if as_of is not None:
-        late_bank = [b.id for b in bank.records if b.value_date > as_of]
+        late_bank = [
+            line for line in parse_bank_lines(texts["bank.csv"]) if line.value_date > as_of
+        ]
+        late_ledger = [e.id for e in ledger.records if ist_date(e.created_at) > as_of]
         late_settled = [
             t.entity_id
             for t in recon.records
@@ -172,7 +189,8 @@ def check_dataset(dataset: SynthDataset) -> list[str]:
         ]
         late_rows = [t.entity_id for t in recon.records if ist_date(t.created_at) > as_of]
         for label, late in (
-            ("bank credits", late_bank),
+            ("statement lines", late_bank),
+            ("ledger rows", late_ledger),
             ("settled rows", late_settled),
             ("recon rows", late_rows),
         ):

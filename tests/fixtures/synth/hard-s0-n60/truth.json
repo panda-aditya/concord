@@ -3,7 +3,7 @@
     "preset": "hard",
     "seed": 0,
     "n_orders": 60,
-    "generator_version": "3",
+    "generator_version": "4",
     "config_hash": "6a19b961413d7c3925c180d216749937eb51c631d654665f655ac050b4ef5d30",
     "as_of": "2026-11-11"
   },
@@ -789,22 +789,12 @@
           "id": "setl_db8oEHBrMaarit"
         },
         {
-          "kind": "bank_credit",
-          "id": "bnk_000001"
-        }
-      ]
-    },
-    {
-      "id": "B-000002",
-      "loop": "B",
-      "members": [
-        {
           "kind": "settlement",
           "id": "setl_5KXVWZNs1Vh98d"
         },
         {
           "kind": "bank_credit",
-          "id": "bnk_000003"
+          "id": "bnk_000001"
         }
       ]
     }

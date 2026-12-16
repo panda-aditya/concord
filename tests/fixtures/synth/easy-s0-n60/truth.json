@@ -3,7 +3,7 @@
     "preset": "easy",
     "seed": 0,
     "n_orders": 60,
-    "generator_version": "3",
+    "generator_version": "4",
     "config_hash": "80085e3e2a7d8d11106cf08d28fec35ec3c5678d026d4b9cb9ac8dcbafb79473",
     "as_of": "2026-11-11"
   },

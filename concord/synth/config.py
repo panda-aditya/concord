@@ -6,12 +6,18 @@ money: amounts are drawn from these parameters and converted to int paise in the
 
 import hashlib
 import json
+import math
 from datetime import date
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Prob = Annotated[float, Field(ge=0.0, le=1.0)]
+
+_MAX_ORDER_RUPEES = 1_000_000_000
+"""₹100 crore: an upper bound on any order amount, far above any realistic one."""
+_MAX_WEIGHT = 1_000_000
+"""Bucket weights pass through a float when sampled; this keeps them exact."""
 
 
 class NoiseConfig(BaseModel):
@@ -118,17 +124,19 @@ class SynthConfig(BaseModel):
         missing = sorted(set(self.method_mix) - set(self.fee_bps))
         if missing:
             raise ValueError(f"methods without a fee rate: {missing}")
-        if any(w <= 0 for w in self.method_mix.values()):
-            raise ValueError("method_mix weights must be positive")
+        if not all(0 < w < math.inf for w in self.method_mix.values()):
+            raise ValueError("method_mix weights must be positive and finite")
         if any(bps < 0 for bps in self.fee_bps.values()):
             raise ValueError("fee_bps must be non-negative")
         if not self.amount_buckets_rupees:
             raise ValueError("amount_buckets_rupees is empty")
         for weight, low, high in self.amount_buckets_rupees:
-            if weight <= 0 or low < 1 or high < low:
+            if not (0 < weight <= _MAX_WEIGHT and 1 <= low <= high <= _MAX_ORDER_RUPEES):
                 raise ValueError(f"bad amount bucket {(weight, low, high)}")
-        if not self.price_points_rupees or min(self.price_points_rupees) < 1:
-            raise ValueError("price points must be at least ₹1")
+        if not self.price_points_rupees or not all(
+            1 <= p <= _MAX_ORDER_RUPEES for p in self.price_points_rupees
+        ):
+            raise ValueError(f"price points must be from ₹1 to ₹{_MAX_ORDER_RUPEES}")
         return self
 
     @property

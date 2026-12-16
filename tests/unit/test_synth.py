@@ -4,10 +4,12 @@ from pathlib import Path
 import pytest
 
 from concord.cli import main
+from concord.ingest import IST
 from concord.models import ExceptionCategory, Loop
 from concord.synth import (
     DATASET_FILES,
     PRESETS,
+    SynthDataset,
     clean_config,
     dataset_texts,
     fee_and_tax,
@@ -242,3 +244,137 @@ def test_config_validation(update: dict[str, object], message: str) -> None:
 
     with pytest.raises(ValueError, match=message):
         SynthConfig.model_validate({**SynthConfig().model_dump(), **update})
+
+
+def _snapshots(
+    preset: str, seed: int, n: int, early: int, late: int
+) -> tuple[SynthDataset, SynthDataset]:
+    """The same world exported on two snapshot days."""
+    base = preset_config(preset, n)
+    first = generate(base.model_copy(update={"snapshot_lag_days": early}), seed)
+    second = generate(base.model_copy(update={"snapshot_lag_days": late}), seed)
+    return first, second
+
+
+@pytest.mark.parametrize("preset", ["realistic", "hard", "adversarial"])
+@pytest.mark.parametrize("seed", range(6))
+def test_a_later_snapshot_only_adds_to_an_earlier_one(preset: str, seed: int) -> None:
+    """Exporting a few days later can add events, never change or remove earlier ones."""
+    first, second = _snapshots(preset, seed, 400, early=0, late=6)
+    as_of = first.truth.meta.as_of
+    assert as_of is not None
+    statement = [line for line in second.bank_lines if line.value_date <= as_of]
+    assert first.bank_lines == statement
+
+    def rows(dataset: SynthDataset) -> set[tuple[str, str, int, str]]:
+        return {
+            (t.entity_id, t.type.value, t.amount, t.created_at.isoformat())
+            for t in dataset.recon_rows
+            if t.created_at.astimezone(IST).date() <= as_of
+        }
+
+    assert rows(first) == rows(second)
+    assert check_dataset(first) == []
+    assert check_dataset(second) == []
+
+
+def test_stray_credits_show_even_when_every_payout_is_in_transit() -> None:
+    """Stray credits are dated on their own, not by the payouts around them."""
+    from concord.models import RecordKind
+
+    found = False
+    for seed in range(120):
+        config = preset_config("hard", 12).model_copy(
+            update={"snapshot_lag_days": 2},
+        )
+        config = config.model_copy(
+            update={"noise": config.noise.model_copy(update={"date_lag_days": 10})}
+        )
+        dataset = generate(config, seed)
+        matched = [m for m in dataset.truth.matches if m.loop is Loop.B]
+        strays = [
+            e
+            for e in dataset.truth.exceptions
+            if e.category is ExceptionCategory.ORPHAN_BANK_CREDIT
+            and e.records[0].kind is RecordKind.BANK_CREDIT
+        ]
+        if not matched and strays:
+            found = True
+            assert check_dataset(dataset) == []
+            break
+    assert found
+
+
+@pytest.mark.parametrize(
+    ("update", "message"),
+    [
+        ({"method_mix": {"upi": float("nan")}}, "positive and finite"),
+        ({"method_mix": {"upi": float("inf")}}, "positive and finite"),
+        ({"amount_buckets_rupees": ((10**309, 1, 1),)}, "bad amount bucket"),
+        ({"amount_buckets_rupees": ((1, 1, 10**12),)}, "bad amount bucket"),
+        ({"price_points_rupees": (10**12,)}, "price points"),
+    ],
+)
+def test_config_rejects_values_that_break_sampling(update: dict[str, object], message: str) -> None:
+    from concord.synth import SynthConfig
+
+    with pytest.raises(ValueError, match=message):
+        SynthConfig.model_validate({**SynthConfig().model_dump(), **update})
+
+
+def _with_truth(dataset: SynthDataset, **changes: object) -> None:
+    dataset.truth = dataset.truth.model_copy(update=changes)
+
+
+def test_check_detects_a_duplicate_pointing_at_the_wrong_original() -> None:
+    from concord.models import RecordKind, RecordRef
+
+    dataset = generate(preset_config("hard", 300), seed=1)
+    bank_dups = [d for d in dataset.truth.duplicates if d.record.kind is RecordKind.BANK_CREDIT]
+    assert bank_dups
+    wrong = bank_dups[0].model_copy(
+        update={"duplicate_of": RecordRef(kind=RecordKind.BANK_CREDIT, id="bnk_999999")}
+    )
+    _with_truth(
+        dataset,
+        duplicates=tuple(wrong if d is bank_dups[0] else d for d in dataset.truth.duplicates),
+    )
+    assert any("duplicates dropped" in p for p in check_dataset(dataset))
+
+
+def test_check_reports_unknown_records_without_crashing() -> None:
+    from concord.models import RecordKind, RecordRef
+
+    dataset = generate(preset_config("realistic", 300), seed=1)
+    ghost = RecordRef(kind=RecordKind.SETTLEMENT, id="setl_ghost")
+    exceptions = tuple(
+        e.model_copy(update={"records": (ghost,)})
+        if e.category is ExceptionCategory.UNSETTLED
+        else e
+        for e in dataset.truth.exceptions
+    )
+    matches = tuple(
+        m.model_copy(update={"members": (*m.members, ghost)}) if m.loop is Loop.B else m
+        for m in dataset.truth.matches
+    )
+    _with_truth(dataset, exceptions=exceptions, matches=matches)
+    assert any("not present in the files" in p for p in check_dataset(dataset))
+
+
+def test_check_catches_ledger_rows_and_debits_after_the_snapshot_day() -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+
+    dataset = generate(preset_config("realistic", 300), seed=1)
+    as_of = dataset.truth.meta.as_of
+    assert as_of is not None
+    first = dataset.ledger_rows[0]
+    dataset.ledger_rows[0] = first.model_copy(
+        update={"created_at": first.created_at + timedelta(days=60)}
+    )
+    debit = next(i for i, line in enumerate(dataset.bank_lines) if line.debit)
+    later = as_of + timedelta(days=30)
+    dataset.bank_lines[debit] = replace(dataset.bank_lines[debit], txn_date=later, value_date=later)
+    problems = check_dataset(dataset)
+    assert any("ledger rows after the snapshot day" in p for p in problems)
+    assert any("statement lines after the snapshot day" in p for p in problems)

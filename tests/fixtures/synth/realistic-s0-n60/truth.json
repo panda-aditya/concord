@@ -3,7 +3,7 @@
     "preset": "realistic",
     "seed": 0,
     "n_orders": 60,
-    "generator_version": "3",
+    "generator_version": "4",
     "config_hash": "94e6aa70c0883b4fc521506b5b4dbd5668828dda3c466fc72995e9b45e3f1c53",
     "as_of": "2026-11-11"
   },
@@ -811,6 +811,10 @@
           "id": "setl_db8oEHBrMaarit"
         },
         {
+          "kind": "settlement",
+          "id": "setl_5KXVWZNs1Vh98d"
+        },
+        {
           "kind": "bank_credit",
           "id": "bnk_000001"
         }
@@ -836,25 +840,11 @@
       "members": [
         {
           "kind": "settlement",
-          "id": "setl_5KXVWZNs1Vh98d"
-        },
-        {
-          "kind": "bank_credit",
-          "id": "bnk_000003"
-        }
-      ]
-    },
-    {
-      "id": "B-000004",
-      "loop": "B",
-      "members": [
-        {
-          "kind": "settlement",
           "id": "setl_tMcNAthZMY43Iy"
         },
         {
           "kind": "bank_credit",
-          "id": "bnk_000005"
+          "id": "bnk_000004"
         }
       ]
     }
