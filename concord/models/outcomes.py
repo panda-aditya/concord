@@ -27,6 +27,10 @@ class RecordRef(CanonicalModel):
     kind: RecordKind
     id: str = Field(min_length=1)
 
+    def __hash__(self) -> int:
+        # Frozen models are hashable at runtime; this makes it explicit for type checkers.
+        return hash((self.kind, self.id))
+
 
 class Stage(StrEnum):
     S1 = "S1"

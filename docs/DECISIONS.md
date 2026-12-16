@@ -158,3 +158,50 @@ Architecture decision records. Each entry: context → decision → alternatives
 **Alternatives.** Follow the plan's names exactly (shadowing `Exception` invites bugs in `except` clauses).
 
 **Consequences.** The dashboard and API use these names.
+
+---
+
+## ADR-013: Generator structure and determinism
+
+**Context.** Every dataset must be reproducible from `(preset, seed, N)` on any machine, and the eval sweeps one noise knob at a time.
+
+**Decision.**
+- **Scoped streams.** Randomness comes from `random.Random` streams seeded with the string `concord:<seed>:<scope>:<mechanism>`, where the scope is the entity being generated (`order:17`, `settlement:2026-11-12`, `bank:<settlement id>`). String seeds hash with SHA-512, so they don't depend on `PYTHONHASHSEED`. Each mechanism always draws, even at probability 0. Changing one knob, or one order's fate, therefore never shifts another order's or another mechanism's draws; a test checks that turning disputes off leaves the ledger file and every payment unchanged.
+- **Ids** are derived from `sha256(seed, scope, prefix, n)`, not from a shared stream, so they stay stable too.
+- **Integer sampling.** Order amounts come from a weighted histogram of rupee ranges (`amount_buckets_rupees`) sampled with integer draws. No `exp`/`log`, so the bytes can't differ between C libraries. Mappings such as `method_mix` are sampled in sorted key order, so key order in a config file doesn't matter.
+- **Snapshot day.** Exports are taken on an `as_of` day: the last order day plus `snapshot_lag_days` (default 2) business days, recorded in `truth.meta.as_of`. Each order's fate (full refund, partial refund, dispute) is drawn before the snapshot day is applied, and a follow-up event that would fall after it hasn't happened yet: it is left out and nothing happens in its place. So a refund not yet issued leaves a plain payment, a split payment with only some legs refunded so far books what's refunded, and a dispute without its release stays open (`dispute_hold`). Settlements due after it stay unprocessed (no UTR). Each payout draws whether it waits for the next settlement, and batches are formed over every settlement that will be paid out, processed yet or not; a batch whose value date is after the snapshot day, or that waits for a settlement that doesn't exist yet, is in transit and not on the statement. Ids are drawn whether or not the event is visible. Together these make a later snapshot of the same seed only add to an earlier one (a property test checks it): statement lines and recon rows up to the earlier day are identical. Both are `unsettled` exceptions. A final carry whose rows net to less than zero is `unsettled` with its absolute amount at risk, since Razorpay recovers it from a later payout; one that nets to exactly zero is `unsettled` with nothing at risk.
+- **Content-keyed bank draws.** Bank-side draws are scoped by what the line is (`credit:<first settlement id>`, `stray:<settlement id>`, `charge:<day>`), never by its position in the statement, so changing lag or stray volume doesn't move duplication or noise onto other lines.
+- **Validated config.** `SynthConfig` rejects an empty or unpriced `method_mix`, bad amount buckets and zero price points. `config.json` is written with sorted keys.
+- Orders run 12 a day by default, so 500 orders produce about 30 settlements, enough for Loop B to mean something.
+- Settlements follow a T+2 business-day cycle with weekends and a configurable holiday list (the defaults are illustrative, not an official calendar). A settlement whose net would be zero or negative carries forward.
+- `check_dataset` reads every dataset back through the real adapters and checks the truth partition, every balance, duplicate positions and originals, and that nothing (ledger rows, recon rows, settlements, any statement line, debits included) post-dates the snapshot day. A truth group naming a record that isn't in the files is reported, not a crash. `make-dataset` refuses to write a dataset that fails it, and invalid parameters (including non-finite mix weights, and amounts or bucket weights too large to sample exactly) are rejected before generation.
+
+**Alternatives.** One global RNG (any knob change reshuffles everything). `lognormvariate` amounts (platform `exp`/`log` can differ by an ulp). NumPy generators (extra dependency for no gain at this scale).
+
+**Consequences.** The generator creates a few `random.Random` objects per order, about 0.7 s for 5,000 orders. The `GENERATOR_VERSION` in `truth.json` changes whenever output for the same parameters changes.
+
+---
+
+## ADR-014: What ground truth calls a match
+
+**Context.** Some cases are hard but arithmetically exact; others must go to a human. The eval needs one rule.
+
+**Decision.** A truth **match** is a group whose amounts balance exactly with records that exist: full and split payments; refunds booked in the ledger (the ledger amount is net of refunds, with the refunded amount in `meta`); won disputes (hold and release); batched, UTR-less, garbled or late bank credits. A truth **exception** is anything where the books genuinely disagree or a counterpart is missing: orphans on each side, partial payments, lost disputes, stray adjustments, short bank credits and unprocessed settlements. Duplicated export rows are listed separately.
+
+Ambiguity is not a truth property: a batched credit where two subsets of settlements fit is still one true match. But the plan requires the matcher to abstain when more than one subset fits, so the eval (Phase 4) computes ambiguity itself. It enumerates the valid subsets for each Loop B truth match under a fixed window owned by the eval (so a matcher can't look safer by narrowing its own window), and scores an auto-accept of an ambiguous case as an **unsafe accept** even when it happens to pick the true subset. Membership accuracy and safe abstention are reported separately.
+
+**Alternatives.** Treat partial refunds as exceptions (the plan lists them as hard Loop A cases, not as books that disagree). Mark ambiguous batches as exceptions (would reward a matcher for guessing less, not for being right).
+
+**Consequences.** The `partial_refund` and `fee_anomaly` categories exist for the matcher and agent to use, but the generator doesn't produce them as truth exceptions yet. A fee-anomaly knob can be added when the S2 fee check needs test data (Phase 3).
+
+---
+
+## ADR-015: Bank-side conventions in the generator
+
+**Context.** Real narrations vary by bank, and a batched payout carries one reference.
+
+**Decision.** Narrations come from a handful of NEFT/RTGS templates naming the payer (`RAZORPAY SOFTWARE PVT LTD`), with the UTR upper-cased as banks print it, and the same UTR in the `ref_no` column half the time. A batched credit carries the first settlement's UTR. Narration noise truncates, re-cases or prefixes the text, which can cut the UTR off. Stray credits (IMPS/UPI from other payers, interest) and weekly bank charges (debits, skipped by ingest) fill out the statement.
+
+**Alternatives.** Per-bank formats (more realism than the matcher needs now; can be added as templates).
+
+**Consequences.** UTR matching has to cope with case, truncation and one UTR standing for several settlements.

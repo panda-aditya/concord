@@ -187,7 +187,7 @@ def format_ledger_csv(entries: Iterable[LedgerEntry]) -> str:
                 "receipt": entry.receipt,
                 "customer_ref": entry.customer_ref or "",
                 "amount_due": format_rupees(entry.amount_due),
-                "created_at": entry.created_at.isoformat(),
+                "created_at": entry.created_at.astimezone(IST).isoformat(),
                 "status": entry.status.value,
                 **entry.meta,
             }

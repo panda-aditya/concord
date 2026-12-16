@@ -4,11 +4,43 @@ How Concord's numbers are measured. The synthetic generator emits ground truth (
 
 ## Ground truth
 
-`truth.json` for a dataset contains:
+`truth.json` for a dataset (model: `concord.synth.truth.Truth`) contains:
 
-- `matches`: groups of record ids that truly belong together, per loop. Loop A groups are `{ledger ids, recon row ids}`; Loop B groups are `{settlement ids, bank credit ids}`.
-- `exceptions`: records that should **not** be auto-matched, each with its true category (see `docs/DOMAIN.md`). Auto-matching any of them is a false positive.
-- `meta`: preset, seed, N, generator version and config hash.
+- `meta`: preset, seed, number of orders, generator version, config hash and the snapshot day (`as_of`) the exports were taken on.
+- `matches`: groups of records that truly belong together and balance to the paise. Loop A groups hold one ledger entry and its recon rows (payments, refunds, dispute hold and release). Loop B groups hold one or more settlements and the bank credit that paid them out.
+- `exceptions`: records that must **not** be auto-matched as reconciled, each with its loop, category (see `docs/DOMAIN.md`), the ₹ at risk in paise and a note. Auto-matching any of them as reconciled is a false positive.
+- `duplicates`: duplicated export rows, with the 0-based row positions of the copy and the original (a ledger or recon copy has the same id as its original). Ingest must drop them; matching one is a false positive.
+
+Every record in the files belongs to exactly one match or exception per loop. `concord.synth.checks.check_dataset` verifies this, and that every true match balances, by reading the files through the real ingest adapters.
+
+What counts as a match and what counts as an exception (ADR-014):
+
+| Case | Truth |
+|---|---|
+| Full payment, split payments | match |
+| Partial refund or full refund, booked in the ledger | match (ledger amount is net of refunds) |
+| Dispute won (hold and release) | match |
+| Batched bank credit, missing or garbled UTR, date lag | match (hard, but the arithmetic is exact) |
+| Unpaid ledger entry, payment with no ledger entry | `orphan_ledger`, `orphan_payment` |
+| Partly paid order | `partial_payment` |
+| Dispute lost | `dispute_hold` |
+| Razorpay adjustment with no ledger counterpart | `adjustment` |
+| Bank credit short of its settlements | `unexplained_deduction` |
+| Bank credit with no settlement | `orphan_bank_credit` |
+| Settlement not processed by the snapshot day, credit still in transit, or a negative carry | `unsettled` |
+
+## Datasets
+
+`uv run concord make-dataset --preset realistic --seed 0 --n 5000` writes `ledger.csv`, `recon.json`, `bank.csv`, `truth.json` and `config.json` to `data/<preset>-s<seed>-n<n>/`. A dataset is fully defined by `(preset, seed, n)` and the generator version; regenerating gives byte-identical files. Small `easy`, `realistic` and `hard` fixtures (60 orders, seed 0) are checked in under `tests/fixtures/synth/`; a test fails if the generator's output for them changes, and `scripts/make_fixtures.py` regenerates them after an intended change.
+
+| Preset | Orders/day | Batching | UTR missing / garbled | Receipt mismatch | Orphans | Duplicates |
+|---|---|---|---|---|---|---|
+| easy | 12 | 0 | 0 / 0 | 0 | 1% | 0 |
+| realistic | 12 | 10% | 5% / 3% | 5% | 2% | 1% |
+| hard | 12 | 30% | 15% / 10% | 15% | 5% | 3% |
+| adversarial | 12 | 50% | 35% / 20% | 30% | 10% | 5% |
+
+See `concord/synth/config.py` for every knob.
 
 ## Definitions
 
@@ -23,6 +55,7 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 | Category accuracy | for true exceptions, the fraction whose assigned category is correct |
 | Throughput | records per second, end to end and per stage, with the machine stated |
 | Human workload | exceptions per 1,000 records; review queue size |
+| Unsafe accepts | auto-accepted Loop B matches where more than one subset of settlements fits the credit, counted even when the pick is right. Ambiguity is computed with a fixed window owned by the eval (not the matcher's own settings), so narrowing the matcher's window can't make it look safer |
 | Agent false-accept rate | agent auto-resolutions that passed the gate but are wrong ÷ agent auto-resolutions |
 | Gate rejects | agent proposals blocked by the gate (count and by reason) |
 | Budget exhaustion | exceptions ending `UNRESOLVED` because a budget ran out |
