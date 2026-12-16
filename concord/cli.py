@@ -8,7 +8,14 @@ from concord.eval.score import format_bps, score
 from concord.match import ALL_STAGES, MatchConfig, load_inputs, run_matcher
 from concord.models import Stage
 from concord.store import SqliteStore
-from concord.synth import PRESETS, clean_config, generate, preset_config, write_dataset
+from concord.synth import (
+    DATASET_FILES,
+    PRESETS,
+    clean_config,
+    generate,
+    preset_config,
+    write_dataset,
+)
 from concord.synth.checks import check_dataset
 from concord.synth.truth import Truth
 
@@ -48,18 +55,27 @@ def _parse_stages(text: str) -> tuple[Stage, ...]:
     return tuple(valid[n] for n in names)
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    """Whether two paths are the same file: the same resolved path, or (for files that
+    exist) the same file on disk, which also catches hard links."""
+    if a.resolve() == b.resolve():
+        return True
+    try:
+        return a.exists() and b.exists() and a.samefile(b)
+    except OSError:
+        return False
+
+
 def _match(args: argparse.Namespace) -> int:
     directory: Path = args.dataset
     if not directory.is_dir():
         raise SystemExit(f"{directory} is not a directory")
-    inputs_files = {
-        (directory / name).resolve() for name in ("ledger.csv", "recon.json", "bank.csv")
-    }
-    outputs = [Path(p).resolve() for p in (args.db, args.json) if p is not None]
-    if len(set(outputs)) != len(outputs):
+    outputs = [Path(p) for p in (args.db, args.json) if p is not None]
+    if len(outputs) == 2 and _same_file(*outputs):
         raise SystemExit("--db and --json must be different files")
-    if inputs_files.intersection(outputs):
-        raise SystemExit("--db and --json must not overwrite the dataset's input files")
+    dataset_files = [directory.joinpath(name) for name in DATASET_FILES]
+    if any(_same_file(out, f) for out in outputs for f in dataset_files):
+        raise SystemExit("--db and --json must not overwrite the dataset's files")
     inputs = load_inputs(directory)
     for issue in inputs.issues:
         print(f"ingest: {issue}")

@@ -217,3 +217,17 @@ def test_held_back_records_are_rejected() -> None:
     )
     verdict = check(proposal(Loop.A, ref(L, "L-1"), ref(T, "pay_1")), held, set(), CFG)
     assert any("conflicting duplicates" in r for r in verdict.reasons)
+
+
+def test_a_match_takes_exactly_one_order() -> None:
+    """Two unrelated payments without order ids can't add up to one ledger entry."""
+    pays = (
+        payment("pay_1", 40_000, order_id=None, receipt=None),
+        payment("pay_2", 60_000, order_id=None, receipt=None),
+    )
+    data = inputs(ledger=(ledger("L-1", "INV-1", 100_000),), txns=pays)
+    verdict = check(
+        proposal(Loop.A, ref(L, "L-1"), ref(T, "pay_1"), ref(T, "pay_2")), data, set(), CFG
+    )
+    assert not verdict.ok
+    assert any("separate orders" in r for r in verdict.reasons)

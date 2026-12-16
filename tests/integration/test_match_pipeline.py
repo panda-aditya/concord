@@ -1,13 +1,18 @@
 """The matcher end to end: fixture datasets, the Phase 3 acceptance targets, CLI and store."""
 
 import json
+import shutil
+import sqlite3
 import threading
+import time
 from pathlib import Path
 
 import pytest
+from builders import ledger, payment
 
 from concord.cli import main
 from concord.eval.score import score
+from concord.ingest import BankLine, format_bank_csv, format_ledger_csv, format_recon_json
 from concord.match import ReconInputs, inputs_from_texts, load_inputs, run_matcher
 from concord.models import ExceptionCategory, RecordKind, RecordRef
 from concord.store import SqliteStore
@@ -132,9 +137,96 @@ def test_cli_refuses_to_write_over_its_own_outputs_or_inputs(tmp_path: Path) -> 
     same = tmp_path / "out.db"
     with pytest.raises(SystemExit, match="different files"):
         main(["match", str(directory), "--db", str(same), "--json", str(same)])
-    with pytest.raises(SystemExit, match="input files"):
-        main(["match", str(directory), "--json", str(directory / "recon.json")])
+    for name in ("recon.json", "truth.json", "config.json"):
+        with pytest.raises(SystemExit, match="dataset's files"):
+            main(["match", str(directory), "--json", str(directory / name)])
     assert not same.exists()
+
+
+def test_cli_refuses_a_hard_link_to_a_dataset_file(tmp_path: Path) -> None:
+    directory = tmp_path / "data"
+    shutil.copytree(FIXTURES / "easy-s0-n60", directory)
+    link = tmp_path / "out.json"
+    link.hardlink_to(directory / "truth.json")
+    before = (directory / "truth.json").read_bytes()
+    with pytest.raises(SystemExit, match="dataset's files"):
+        main(["match", str(directory), "--json", str(link)])
+    assert (directory / "truth.json").read_bytes() == before
+
+
+def test_settlement_named_by_a_dropped_conflicting_copy_is_held_back() -> None:
+    """Two copies of pay_1 name setl_A and setl_B. Ingest keeps the setl_A copy, so setl_B
+    is derived from pay_2 alone and looks clean, but its total may be missing pay_1."""
+    pay_1 = payment("pay_1", 100_00, order_id="order_1", receipt="INV-1", settlement="setl_A")
+    pay_1b = payment(
+        "pay_1",
+        100_00,
+        order_id="order_1",
+        receipt="INV-1",
+        settlement="setl_B",
+        utr="1793771214BBBBBB",
+    )
+    pay_2 = payment(
+        "pay_2", 50_00, order_id="order_2", receipt="INV-2", settlement="setl_B",
+        utr="1793771214BBBBBB",
+    )  # fmt: skip
+    day = pay_2.settled_at
+    assert day is not None
+    bank = format_bank_csv(
+        [
+            BankLine(
+                txn_date=day.date(),
+                value_date=day.date(),
+                narration="NEFT-1793771214BBBBBB-RAZORPAY SOFTWARE",
+                ref_no="",
+                credit=pay_2.credit,
+                debit=0,
+                balance=pay_2.credit,
+            )
+        ]
+    )
+    data = inputs_from_texts(format_ledger_csv([]), format_recon_json([pay_1, pay_1b, pay_2]), bank)
+    setl_b = RecordRef(kind=RecordKind.SETTLEMENT, id="setl_B")
+    assert setl_b in data.quarantined
+    assert all(setl_b not in p.members for p in run_matcher(data).accepted)
+
+
+def test_ingest_issues_are_kept_on_the_run_and_in_its_id() -> None:
+    directory = FIXTURES / "easy-s0-n60"
+    ledger_csv, recon_json, bank_csv = (
+        (directory / n).read_text(encoding="utf-8")
+        for n in ("ledger.csv", "recon.json", "bank.csv")
+    )
+    clean = run_matcher(inputs_from_texts(ledger_csv, recon_json, bank_csv))
+    zero_credit = "16/12/2026,16/12/2026,X,,,0.00,1\n"
+    noisy = run_matcher(inputs_from_texts(ledger_csv, recon_json, bank_csv + zero_credit))
+    assert clean.ingest_issues == ()
+    assert len(noisy.ingest_issues) == 1
+    assert noisy.run_id != clean.run_id
+
+
+def test_fingerprint_keeps_conflict_ids_apart() -> None:
+    entries = tuple(ledger(i, "INV-1", 1_00) for i in ("a", "b", "a\nledger:b"))
+
+    def held(*ids: str) -> ReconInputs:
+        refs = frozenset(RecordRef(kind=RecordKind.LEDGER, id=i) for i in ids)
+        return ReconInputs(ledger=entries, txns=(), settlements=(), bank=(), conflicts=refs)
+
+    assert held("a", "b").fingerprint() != held("a\nledger:b").fingerprint()
+
+
+def test_opening_a_store_does_not_wait_on_another_writer(tmp_path: Path) -> None:
+    db = tmp_path / "concord.db"
+    SqliteStore(db)
+    writer = sqlite3.connect(db, isolation_level=None)
+    try:
+        writer.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        assert SqliteStore(db).list_runs() == []
+        assert time.monotonic() - started < 5
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
 
 
 def test_concurrent_identical_saves_both_succeed(tmp_path: Path) -> None:

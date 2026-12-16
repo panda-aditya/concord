@@ -100,10 +100,10 @@ Deterministic stages only (no agent). Each preset is 10 seeds (0–9) of 2,000 o
 
 | Preset | Precision | Recall | Match rate (mean / min) | Ceiling | Wrong accepts | S1 only | S1+S2 | Time per run |
 |---|---|---|---|---|---|---|---|---|
-| easy | 100.00% | 100.00% | 98.93% / 98.76% | 98.93% | 0 | 92.03% | 98.93% | 0.46 s |
-| realistic | 100.00% | 99.83% | 96.31% / 95.79% | 96.47% | 0 | 81.30% | 95.51% | 0.59 s |
-| hard | 100.00% | 98.69% | 90.79% / 89.97% | 91.93% | 0 | 62.04% | 89.13% | 1.02 s |
-| adversarial | 99.99% | 94.38% | 80.28% / 79.33% | 84.90% | 1 | 39.86% | 78.02% | 2.40 s |
+| easy | 100.00% | 100.00% | 98.93% / 98.76% | 98.93% | 0 | 92.03% | 98.93% | 0.52 s |
+| realistic | 100.00% | 99.83% | 96.32% / 95.79% | 96.47% | 0 | 81.29% | 95.51% | 0.67 s |
+| hard | 100.00% | 98.68% | 90.71% / 89.82% | 91.87% | 0 | 62.03% | 89.13% | 1.13 s |
+| adversarial | 99.99% | 94.39% | 80.23% / 79.61% | 84.82% | 1 | 39.88% | 78.03% | 2.86 s |
 
 The match rate column runs all three stages. The S1-only and S1+S2 columns are the match rate with the later stages switched off, so S3's contribution is the difference between S1+S2 and the full match rate.
 

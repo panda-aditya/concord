@@ -64,6 +64,9 @@ class MatchResult(BaseModel):
     funnel: tuple[StageCount, ...]
     record_counts: dict[str, int]
     """Records per source, after dedupe."""
+    ingest_issues: tuple[str, ...] = ()
+    """Rows ingest couldn't read (malformed, zero or negative amounts, conflicting duplicates),
+    so a reviewer sees what never reached the matcher."""
 
 
 def run_id_for(inputs: ReconInputs, config: MatchConfig) -> str:
@@ -128,4 +131,5 @@ def run_matcher(inputs: ReconInputs, config: MatchConfig | None = None) -> Match
             RecordKind.SETTLEMENT.value: len(inputs.settlements),
             RecordKind.BANK_CREDIT.value: len(inputs.bank),
         },
+        ingest_issues=inputs.issues,
     )

@@ -75,17 +75,30 @@ class SqliteStore:
             raise ValueError("SqliteStore needs a file path")
         db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         try:
-            # executescript manages its own transaction; the statements are idempotent.
-            db.executescript(_SCHEMA)
-            db.execute(
-                "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
-                (str(SCHEMA_VERSION),),
-            )
-            row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            row = self._schema_version(db)
+            if row is None:
+                # A new file: create the schema. executescript manages its own transaction;
+                # the statements are idempotent. An existing store is only read here, so
+                # opening one never waits on another process's write.
+                db.executescript(_SCHEMA)
+                db.execute(
+                    "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
+                    (str(SCHEMA_VERSION),),
+                )
+                row = self._schema_version(db)
         finally:
             db.close()
+        if row is None:
+            raise ValueError(f"{self.path}: no schema version")
         if row[0] != str(SCHEMA_VERSION):
             raise ValueError(f"{self.path}: schema version {row[0]}, expected {SCHEMA_VERSION}")
+
+    @staticmethod
+    def _schema_version(db: sqlite3.Connection) -> tuple[str] | None:
+        try:
+            return db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+        except sqlite3.OperationalError:  # no meta table yet
+            return None
 
     @contextmanager
     def _connect(self, *, write: bool = False) -> Generator[sqlite3.Connection]:

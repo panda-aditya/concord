@@ -180,8 +180,12 @@ def _check_loop_a(
     for txn in txns:
         if txn.type is TxnType.REFUND and txn.payment_id and txn.payment_id not in payment_ids:
             reasons.append(f"{txn.entity_id} refunds {txn.payment_id}, which is not in the match")
-    # A match takes whole orders: leaving out a refund or dispute row of an included payment
-    # could make the rest balance when the order as a whole doesn't.
+    # A match takes exactly one whole order: leaving out a refund or dispute row of an
+    # included payment could make the rest balance when the order as a whole doesn't, and
+    # rows of unrelated orders (without order ids, say) could add up to any ledger amount.
+    orders = {inputs.order_of.get(t.entity_id, (t.entity_id,)) for t in txns}
+    if len(orders) > 1:
+        reasons.append(f"rows from {len(orders)} separate orders: {sorted(orders)}")
     included = {t.entity_id for t in txns}
     left_out = sorted(
         {rid for t in txns for rid in inputs.order_of.get(t.entity_id, ())} - included

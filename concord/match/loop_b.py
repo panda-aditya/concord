@@ -203,9 +203,8 @@ class LoopB:
         min_size = 2 if exact and not allow_single else 1
         if anchor_id is not None:
             anchor = self.inputs.settlement_by_id[anchor_id]
-            if settlement_ref(anchor) in self.inputs.quarantined:
-                note = f"its UTR names {anchor_id}, held back for conflicting duplicate rows"
-                return _Search(anchor_id, (), True, note)
+            # A held-back anchor is searched like any other, so the credit still claims what
+            # it could batch with; the pipeline never accepts a match containing it.
             if settlement_ref(anchor) in consumed:
                 return _Search(anchor_id, (), True, f"its UTR names {anchor_id}, already matched")
             if anchor_id not in self.payable_ids:
@@ -489,7 +488,7 @@ class LoopB:
             if search.note:
                 add(
                     ExceptionCategory.DUPLICATE
-                    if "already matched" in search.note or "held back" in search.note
+                    if "already matched" in search.note
                     else ExceptionCategory.ORPHAN_BANK_CREDIT,
                     [here, *settlements_of([search.anchor] if search.anchor else [])],
                     credit.amount,
@@ -500,8 +499,27 @@ class LoopB:
             short = self._search(
                 credit, consumed, named, slack_from=1, slack=max(0, cfg.max_deduction_paise - 1)
             )
+            unfinished = (
+                ""
+                if short.complete
+                else "; the search for a short payout hit its limits, so one may still fit"
+            )
             if short.unique is not None and (anchor.settlement is not None or from_razorpay):
                 ids = short.unique
+                held_ids = sorted(
+                    sid
+                    for sid in ids
+                    if settlement_ref(self.inputs.settlement_by_id[sid]) in held_back
+                )
+                if held_ids:
+                    add(
+                        ExceptionCategory.DUPLICATE,
+                        [here, *settlements_of(ids)],
+                        credit.amount,
+                        f"credit is short of {', '.join(ids)}, but {held_ids} are held back: "
+                        "conflicting duplicate Razorpay rows behind them",
+                    )
+                    continue
                 settlements = [self.inputs.settlement_by_id[sid] for sid in ids]
                 gap = sum(s.amount for s in settlements) - credit.amount
                 add(
@@ -527,7 +545,7 @@ class LoopB:
                     [here, *settlements_of([s.id])],
                     abs(gap),
                     f"UTR names {s.id} ({s.amount} paise) but the credit is {credit.amount}; "
-                    "no set of settlements explains the difference",
+                    f"no set of settlements explains the difference{unfinished}",
                 )
                 continue
             if short.solutions and from_razorpay:
@@ -535,28 +553,29 @@ class LoopB:
                     ExceptionCategory.UNEXPLAINED_DEDUCTION,
                     [here],
                     credit.amount,
-                    f"short of {len(short.solutions)} possible sets of settlements",
+                    f"short of {len(short.solutions)} possible sets of settlements{unfinished}",
                 )
             elif not looks_like_razorpay(credit):
                 add(
                     ExceptionCategory.ORPHAN_BANK_CREDIT,
                     [here],
                     credit.amount,
-                    "credit from another payer; no Razorpay settlement fits",
+                    f"credit from another payer; no Razorpay settlement fits{unfinished}",
                 )
             elif anchor.tokens:
                 add(
                     ExceptionCategory.GARBLED_UTR,
                     [here],
                     credit.amount,
-                    f"reference {anchor.tokens[0]} matches no settlement UTR, and no amount fits",
+                    f"reference {anchor.tokens[0]} matches no settlement UTR, and no amount "
+                    f"fits{unfinished}",
                 )
             else:
                 add(
                     ExceptionCategory.MISSING_UTR,
                     [here],
                     credit.amount,
-                    "Razorpay credit with no UTR, and no settlement amount fits",
+                    f"Razorpay credit with no UTR, and no settlement amount fits{unfinished}",
                 )
 
         for s in self.inputs.settlements:

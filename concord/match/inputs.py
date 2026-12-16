@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import cached_property
 from pathlib import Path
+from typing import cast
 
 from concord.ingest import (
     IST,
@@ -35,6 +36,10 @@ class ReconInputs:
     conflicts: frozenset[RecordRef] = frozenset()
     """Records whose id appeared more than once with different content. Ingest kept the first
     copy, but which copy is right is unknown, so the matcher never auto-matches them."""
+    conflict_settlements: frozenset[str] = frozenset()
+    """Settlement ids named by any copy of a conflicting recon row, including copies ingest
+    dropped: a settlement the dropped copy belonged to is missing a row, so its total may be
+    wrong too."""
     ledger_by_id: dict[str, LedgerEntry] = field(init=False, repr=False, compare=False)
     txn_by_id: dict[str, RazorpayTxn] = field(init=False, repr=False, compare=False)
     settlement_by_id: dict[str, Settlement] = field(init=False, repr=False, compare=False)
@@ -78,7 +83,7 @@ class ReconInputs:
         settlements = {
             RecordRef(kind=RecordKind.SETTLEMENT, id=s.id)
             for s in self.settlements
-            if bad_txns.intersection(s.txn_ids)
+            if bad_txns.intersection(s.txn_ids) or s.id in self.conflict_settlements
         }
         return frozenset({*self.conflicts, *settlements})
 
@@ -88,8 +93,8 @@ class ReconInputs:
         return order_components(self.txns)
 
     def fingerprint(self) -> str:
-        """Hash of everything the matcher reads, raw fields included, independent of record
-        order, for run ids."""
+        """Hash of everything the matcher reads or reports, raw fields and ingest issues
+        included, independent of record order, for run ids."""
         h = hashlib.sha256()
         groups = (
             sorted(self.ledger, key=lambda r: r.id),
@@ -105,9 +110,32 @@ class ReconInputs:
                 h.update(canonical.encode("utf-8"))
                 h.update(b"\n")
             h.update(b"\x1e")
-        for ref in sorted(self.conflicts, key=lambda r: (r.kind.value, r.id)):
-            h.update(f"{ref.kind.value}:{ref.id}\n".encode())
+        extra = {
+            "conflicts": sorted([r.kind.value, r.id] for r in self.conflicts),
+            "conflict_settlements": sorted(self.conflict_settlements),
+            "issues": list(self.issues),
+        }
+        h.update(json.dumps(extra, sort_keys=True, separators=(",", ":")).encode("utf-8"))
         return h.hexdigest()
+
+
+def _settlements_named(recon_json: str, entity_ids: set[str]) -> frozenset[str]:
+    """Settlement ids that any copy of these recon rows names, dropped copies included."""
+    if not entity_ids:
+        return frozenset()
+    data: object = json.loads(recon_json, parse_float=str, parse_int=str)
+    if isinstance(data, dict):
+        data = cast(dict[str, object], data).get("items")
+    items = cast(list[object], data) if isinstance(data, list) else []
+    found: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        fields = cast(dict[str, object], item)
+        sid = fields.get("settlement_id")
+        if fields.get("entity_id") in entity_ids and isinstance(sid, str) and sid:
+            found.add(sid)
+    return frozenset(found)
 
 
 def inputs_from_texts(ledger_csv: str, recon_json: str, bank_csv: str) -> ReconInputs:
@@ -147,6 +175,9 @@ def inputs_from_texts(ledger_csv: str, recon_json: str, bank_csv: str) -> ReconI
         bank=tuple(bank.records),
         issues=tuple(issues),
         conflicts=conflicts,
+        conflict_settlements=_settlements_named(
+            recon_json, {d.kept_id for d in recon.duplicates if not d.identical}
+        ),
     )
 
 

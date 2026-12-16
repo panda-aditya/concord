@@ -248,9 +248,10 @@ class LoopA:
             if g.receipt is None or (g.order_id and self.order_claims[g.order_id]):
                 continue  # no receipt, or a ledger entry owns this order by its id
             norm, pre = self.group_keys[g.id]
-            by_exact[g.receipt].append(g)
-            # A receipt with no letters or digits normalises to "", which identifies nothing.
+            # A receipt with no letters or digits (`---`) normalises to "" and identifies
+            # nothing, not even as an exact match.
             if norm:
+                by_exact[g.receipt].append(g)
                 by_norm[norm].append(g)
             if pre:
                 by_pre[pre].append(g)

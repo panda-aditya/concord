@@ -496,3 +496,57 @@ def test_imps_reference_does_not_make_a_credit_a_razorpay_payout() -> None:
     result = run(data)
     assert categories(result)[frozenset({"bnk_000001"})] is (ExceptionCategory.ORPHAN_BANK_CREDIT)
     assert all(x.proposed_resolution is None for x in result.exceptions)
+
+
+def test_held_anchor_still_claims_what_it_could_batch_with() -> None:
+    """The credit names held setl_A and fits setl_A + setl_B. An unreferenced credit of
+    setl_B's amount must not take setl_B while the first credit could need it."""
+    data = inputs(
+        settlements=(
+            settlement("setl_A", 100_00, utr="1793771213AAAAAA", day=0),
+            settlement("setl_B", 50_00, utr="1793771214BBBBBB", day=0),
+        ),
+        bank=(
+            credit("bnk_000001", 150_00, day=1, narration="NEFT-1793771213AAAAAA-RAZORPAY"),
+            credit("bnk_000002", 50_00, day=1),
+        ),
+        conflicts=frozenset({RecordRef(kind=RecordKind.SETTLEMENT, id="setl_A")}),
+    )
+    result = run(data)
+    assert groups(result, Loop.B) == {}
+    assert categories(result)[frozenset({"bnk_000001", "setl_A", "setl_B"})] is (
+        ExceptionCategory.DUPLICATE
+    )
+
+
+def test_receipts_with_no_letters_or_digits_identify_nothing() -> None:
+    data = inputs(
+        ledger=(ledger("L-1", "---", 500_00),),
+        txns=(payment("pay_1", 500_00, order_id="order_1", receipt="---"),),
+    )
+    assert groups(run(data), Loop.A) == {}
+
+
+def test_short_credit_against_a_held_settlement_is_a_duplicate_not_a_charge() -> None:
+    data = inputs(
+        settlements=(settlement("setl_1", 1_00, utr="1793771213AAAAAA", day=0),),
+        bank=(credit("bnk_000001", 99, day=1),),
+        conflicts=frozenset({RecordRef(kind=RecordKind.SETTLEMENT, id="setl_1")}),
+    )
+    result = run(data)
+    assert categories(result) == {
+        frozenset({"bnk_000001", "setl_1"}): ExceptionCategory.DUPLICATE,
+    }
+    assert all(x.proposed_resolution is None for x in result.exceptions)
+
+
+def test_unfinished_shortfall_search_says_so() -> None:
+    """The search for a short payout runs out of nodes before trying setl_1: the diagnosis
+    must not claim that no amount fits."""
+    data = inputs(
+        settlements=(settlement("setl_1", 1_00, utr="1793771213AAAAAA", day=0),),
+        bank=(credit("bnk_000001", 99, day=1),),
+    )
+    result = run(data, MatchConfig(subset_max_nodes=1))
+    (exc,) = [x for x in result.exceptions if any(r.id == "bnk_000001" for r in x.records)]
+    assert "short payout hit its limits" in exc.diagnosis
