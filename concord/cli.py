@@ -5,10 +5,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from concord import __version__
+from concord.agent import AgentPolicy, run_agent
 from concord.eval import baseline as ci_baseline
 from concord.eval.report import Report, report_id_for, write_report
-from concord.eval.runner import DatasetRun, machine, run_all, versions
+from concord.eval.runner import AgentSetup, DatasetRun, machine, run_all, versions
 from concord.eval.score import format_bps, score
+from concord.llm import (
+    DEFAULT_CACHE_DIR,
+    LLMClient,
+    LLMUnavailableError,
+    OllamaProvider,
+    client_from_env,
+)
+from concord.llm.testing import DownProvider
 from concord.match import ALL_STAGES, MatchConfig, load_inputs, run_matcher
 from concord.models import Stage
 from concord.store import SqliteStore
@@ -70,6 +79,43 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
+def _agent_client(args: argparse.Namespace) -> LLMClient | None:
+    """The model client the flags ask for: `--llm-down` simulates an outage, `--llm-replay`
+    answers from the cache only. Warms the model up first so a cold load doesn't hit the
+    per-request timeout."""
+    if args.llm_down:
+        return LLMClient(DownProvider())
+    cache_dir: Path = args.llm_cache
+    client = client_from_env(cache_dir, replay_only=args.llm_replay)
+    if client is None:
+        return None
+    provider = client.provider
+    if not args.llm_replay and isinstance(provider, OllamaProvider):
+        print(f"loading {provider.model} ...", flush=True)
+        try:
+            provider.warm_up()
+        except LLMUnavailableError as exc:
+            print(f"model unavailable ({exc}); the agent will send its residue to review")
+    return client
+
+
+def _add_agent_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--agent", action="store_true", help="run the controller agent over the residue"
+    )
+    parser.add_argument(
+        "--llm-cache", type=Path, default=DEFAULT_CACHE_DIR, help="model reply cache directory"
+    )
+    parser.add_argument(
+        "--llm-replay",
+        action="store_true",
+        help="answer from the reply cache only; a miss counts as the model being down",
+    )
+    parser.add_argument(
+        "--llm-down", action="store_true", help="simulate the model server being down"
+    )
+
+
 def _match(args: argparse.Namespace) -> int:
     directory: Path = args.dataset
     if not directory.is_dir():
@@ -85,6 +131,22 @@ def _match(args: argparse.Namespace) -> int:
         print(f"ingest: {issue}")
     config = MatchConfig(stages=_parse_stages(args.stages))
     result = run_matcher(inputs, config)
+    agent_line = ""
+    if args.agent or args.llm_down or args.llm_replay:
+        agent_run = run_agent(inputs, result, _agent_client(args), config, AgentPolicy())
+        result = agent_run.result
+        usage = agent_run.llm
+        agent_line = (
+            f"agent: {len(agent_run.accepted)} auto-resolved, "
+            f"{sum(1 for d in agent_run.decisions if d.asked_model)} clusters sent to the model, "
+            f"{len(agent_run.gate_rejects)} gate rejects"
+            + (
+                f", model {usage.model}: {usage.fresh} fresh, {usage.cached} cached"
+                if usage
+                else ""
+            )
+            + ("" if agent_run.available else " (agent unavailable)")
+        )
 
     print(f"run {result.run_id}")
     for step in result.funnel:
@@ -93,6 +155,8 @@ def _match(args: argparse.Namespace) -> int:
             f"{step.matches} matches, {step.records} records"
         )
     print(f"  {len(result.accepted)} accepted, {len(result.exceptions)} exceptions")
+    if agent_line:
+        print(f"  {agent_line}")
     categories: dict[str, int] = {}
     for x in result.exceptions:
         categories[x.category.value] = categories.get(x.category.value, 0) + 1
@@ -155,20 +219,30 @@ def _eval(args: argparse.Namespace) -> int:
     if n < 1:
         raise SystemExit("--n must be at least 1")
     config = MatchConfig()
-    vers = versions()
+    agent = (
+        AgentSetup(_agent_client(args)) if args.agent or args.llm_down or args.llm_replay else None
+    )
+    vers = versions(agent)
     report_id = report_id_for(presets, seeds, n, config.config_hash(), vers)
     out: Path = args.out or Path("reports") / report_id
 
     def progress(run: DatasetRun) -> None:
         m = run.metrics
+        extra = ""
+        if run.agent is not None:
+            a = run.agent
+            extra = (
+                f", agent {a.auto_resolved} resolved / {a.false_accepts} false, "
+                f"{a.llm_fresh} fresh + {a.llm_cached} cached calls, {run.agent_ms:,} ms"
+            )
         print(
             f"{run.preset} seed {run.seed}: precision {format_bps(m.precision_bps)}, "
             f"match rate {format_bps(m.match_rate_bps)}, {len(m.wrong_matches)} wrong, "
-            f"{run.match_ms:,} ms",
+            f"{run.match_ms:,} ms{extra}",
             flush=True,
         )
 
-    runs = run_all(presets, seeds, n, config, progress=progress)
+    runs = run_all(presets, seeds, n, config, progress=progress, agent=agent)
     report = Report(
         report_id=report_id,
         generated_at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
@@ -220,6 +294,7 @@ def build_parser() -> argparse.ArgumentParser:
     match.add_argument("--stages", default="S1,S2,S3", help="stages to run, e.g. S1,S2")
     match.add_argument("--db", type=Path, default=None, help="SQLite results store to save to")
     match.add_argument("--json", type=Path, default=None, help="write the full result as JSON")
+    _add_agent_flags(match)
     match.set_defaults(handler=_match)
 
     ev = sub.add_parser("eval", help="score the matcher on generated datasets and write a report")
@@ -230,6 +305,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument(
         "--max-rows", type=int, default=200, help="unresolved exceptions shown in report.md"
     )
+    _add_agent_flags(ev)
     ev.set_defaults(handler=_eval)
 
     gate = sub.add_parser("eval-baseline", help="check (or --update) the CI regression baseline")

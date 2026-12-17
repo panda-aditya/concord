@@ -12,6 +12,7 @@ ground-truth group). Exception precision and recall and category accuracy are ov
 """
 
 from collections import Counter, defaultdict
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
@@ -29,6 +30,9 @@ from concord.models import (
     Stage,
 )
 from concord.synth.truth import Truth
+
+if TYPE_CHECKING:
+    from concord.agent import AgentRun
 
 LOOP_KINDS: dict[Loop, tuple[RecordKind, RecordKind]] = {
     Loop.A: (RecordKind.LEDGER, RecordKind.RAZORPAY_TXN),
@@ -406,3 +410,70 @@ def evaluate(inputs: ReconInputs, result: MatchResult, truth: Truth) -> RunMetri
 def _unresolved_truth(records: tuple[RecordRef, ...], label: dict[RecordRef, str]) -> str:
     labels = {label.get(r, "unknown") for r in records}
     return labels.pop() if len(labels) == 1 else "mixed"
+
+
+class AgentMetrics(_Frozen):
+    """What the controller agent did on one dataset, scored against ground truth.
+
+    The false-accept rate is `false_accepts / auto_resolved`: agent matches that passed the gate
+    and the policy but aren't exactly a ground-truth group. Gate rejects are agent proposals the
+    gate blocked (hallucination rejects).
+    """
+
+    model: str | None
+    available: bool
+    clusters: int
+    asked_model: int
+    auto_resolved: int
+    false_accepts: int
+    gate_rejects: int
+    declined_unique: int
+    """Clusters with a unique, paid pairing in the deterministic evidence where the model asked
+    for review instead."""
+    needs_review: int
+    """Clusters left for a human: by triage (no candidate, or the model unavailable) or after
+    the model looked (gate or policy said no, or it asked)."""
+    unresolved_budget: int
+    invalid_replies: int
+    turns: int
+    tool_calls: int
+    llm_fresh: int
+    llm_cached: int
+    passes: int
+
+    @property
+    def false_accept_rate_bps(self) -> int | None:
+        """False accepts over auto-resolutions; None when there were none (0/0 is not a rate)."""
+        if self.auto_resolved == 0:
+            return None
+        return bps(self.false_accepts, self.auto_resolved)
+
+    @property
+    def mean_steps_x100(self) -> int:
+        """Mean model turns plus tool calls per cluster the model was asked about, times 100."""
+        if self.asked_model == 0:
+            return 0
+        return (self.turns + self.tool_calls) * 100 // self.asked_model
+
+
+def agent_metrics(run: "AgentRun", truth: Truth) -> AgentMetrics:
+    true_groups = {frozenset(m.members) for m in truth.matches}
+    asked = [d for d in run.decisions if d.asked_model]
+    return AgentMetrics(
+        model=run.llm.model if run.llm is not None else None,
+        available=run.available,
+        clusters=len(run.decisions),
+        asked_model=len(asked),
+        auto_resolved=len(run.accepted),
+        false_accepts=sum(1 for p in run.accepted if frozenset(p.members) not in true_groups),
+        gate_rejects=len(run.gate_rejects),
+        declined_unique=sum(1 for d in asked if d.declined_unique),
+        needs_review=sum(1 for d in run.decisions if d.status is ExceptionStatus.NEEDS_REVIEW),
+        unresolved_budget=run.budget_exhausted,
+        invalid_replies=run.llm.invalid if run.llm is not None else 0,
+        turns=sum(d.turns for d in asked),
+        tool_calls=sum(d.tool_calls for d in asked),
+        llm_fresh=run.llm.fresh if run.llm is not None else 0,
+        llm_cached=run.llm.cached if run.llm is not None else 0,
+        passes=run.passes,
+    )

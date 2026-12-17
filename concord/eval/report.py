@@ -10,13 +10,13 @@ by ₹ at risk and cut at `max_rows`, with the cut stated and the full list in t
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
 from concord.eval.metrics import CategoryMetrics, LoopMetrics
-from concord.eval.runner import ABLATION, DatasetRun
+from concord.eval.runner import ABLATION, AGENT_STEP, DatasetRun
 from concord.eval.score import bps, format_bps
 from concord.models import Loop
 
@@ -140,7 +140,7 @@ def by_preset(report: Report) -> dict[str, list[DatasetRun]]:
 def preset_summary(runs: Sequence[DatasetRun]) -> dict[str, int]:
     """Pooled headline numbers for one preset, as integers (bps, paise, counts)."""
     records = _both(runs, "records")
-    elapsed = sum(r.ingest_ms + r.match_ms for r in runs)
+    elapsed = sum(r.ingest_ms + r.match_ms + r.agent_ms for r in runs)
     return {
         "datasets": len(runs),
         "records": records,
@@ -174,6 +174,40 @@ def preset_summary(runs: Sequence[DatasetRun]) -> dict[str, int]:
         "ingest_issues": sum(r.metrics.ingest_issues for r in runs),
         "records_per_second": 0 if elapsed == 0 else records * 1000 // elapsed,
         "match_ms_mean": sum(r.match_ms for r in runs) // max(len(runs), 1),
+        **_agent_summary(runs),
+    }
+
+
+def _false_rate(summary: dict[str, int]) -> str:
+    rate = summary.get("agent_false_accept_rate_bps")
+    return "n/a" if rate is None else _pct(rate)
+
+
+def _agent_summary(runs: Sequence[DatasetRun]) -> dict[str, int]:
+    agents = [r.agent for r in runs if r.agent is not None]
+    if not agents:
+        return {}
+    resolved = sum(a.auto_resolved for a in agents)
+    false = sum(a.false_accepts for a in agents)
+    asked = sum(a.asked_model for a in agents)
+    steps = sum(a.turns + a.tool_calls for a in agents)
+    return {
+        "agent_clusters": sum(a.clusters for a in agents),
+        "agent_asked_model": asked,
+        "agent_auto_resolved": resolved,
+        "agent_false_accepts": false,
+        # Omitted when nothing was auto-resolved: 0/0 is not a rate.
+        **({"agent_false_accept_rate_bps": bps(false, resolved)} if resolved else {}),
+        "agent_gate_rejects": sum(a.gate_rejects for a in agents),
+        "agent_declined_unique": sum(a.declined_unique for a in agents),
+        "agent_needs_review": sum(a.needs_review for a in agents),
+        "agent_unresolved_budget": sum(a.unresolved_budget for a in agents),
+        "agent_invalid_replies": sum(a.invalid_replies for a in agents),
+        "agent_mean_steps_x100": 0 if asked == 0 else steps * 100 // asked,
+        "agent_llm_fresh": sum(a.llm_fresh for a in agents),
+        "agent_llm_cached": sum(a.llm_cached for a in agents),
+        "agent_unavailable_runs": sum(1 for a in agents if not a.available),
+        "agent_ms_mean": sum(r.agent_ms for r in runs) // max(len(runs), 1),
     }
 
 
@@ -214,10 +248,17 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
 
     add(f"# Concord eval report `{report.report_id}`")
     add("")
+    with_agent = any(r.agent is not None for r in report.runs)
+    model = report.versions.get("model", "none")
+    scope = (
+        f"Deterministic stages (S1–S3), then the controller agent on what they left (model "
+        f"`{model}`)."
+        if with_agent
+        else "Deterministic stages only (S1–S3), no agent."
+    )
     add(
         f"{len(report.runs)} datasets: presets {', '.join(report.presets)} × seeds {seed_text}, "
-        f"{report.n_orders:,} orders each. Deterministic stages only (S1–S3); the agent joins "
-        "in Phase 5."
+        f"{report.n_orders:,} orders each. {scope}"
     )
     add("")
     add("| | |")
@@ -229,6 +270,11 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
         f"{v.get('generator', '?')} |"
     )
     add(f"| Match config hash | `{report.match_config_hash[:16]}` |")
+    if with_agent:
+        add(
+            f"| Agent / policy / model | {v.get('agent', '?')} / `{v.get('agent_policy', '?')}` "
+            f"/ `{model}` |"
+        )
     m = report.machine
     add(
         "| Machine | "
@@ -246,10 +292,17 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
         + " |"
     )
     add("")
+    agent_arg = " --agent" if with_agent else ""
     add(
         "Reproduce with `uv run concord eval --presets "
-        f"{','.join(report.presets)} --seeds {seed_arg} --n {report.n_orders}{rows_arg}`. "
-        "Every number except timings is identical on a rerun."
+        f"{','.join(report.presets)} --seeds {seed_arg} --n {report.n_orders}{rows_arg}"
+        f"{agent_arg}`. Every number except timings is identical on a rerun"
+        + (
+            " (the agent's model replies come from the reply cache; add `--llm-replay` to "
+            "refuse fresh calls)."
+            if with_agent
+            else "."
+        )
     )
     add("")
 
@@ -277,7 +330,9 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
         )
     add("")
     add(
-        "Records/s is end to end (ingest plus all three stages) on one core. ₹ reconciled is "
+        "Records/s is end to end (ingest plus all three stages"
+        + (", plus the agent and its model calls" if with_agent else "")
+        + ") on one core. ₹ reconciled is "
         "the ledger amount of Loop A matches plus the bank credits of Loop B matches; ₹ in "
         "exceptions sums each exception's amount at risk."
     )
@@ -328,17 +383,23 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
 
     add("## Ablation")
     add("")
+    steps = [name for name, _ in ABLATION] + ([AGENT_STEP] if with_agent else [])
     add(
         "Each step adds one stage to the previous; *time* is the matcher alone, mean per "
-        "dataset. The agent becomes a fourth step in Phase 5."
+        "dataset"
+        + (
+            ", plus the agent (model calls included) for the agent step."
+            if with_agent
+            else ". Run with `--agent` to add the controller agent as a fourth step."
+        )
     )
     add("")
-    add("| Preset | " + " | ".join(name for name, _ in ABLATION) + " |")
-    add("|---|" + "---|" * len(ABLATION))
+    add("| Preset | " + " | ".join(steps) + " |")
+    add("|---|" + "---|" * len(steps))
     for preset, runs in groups.items():
         cells: list[str] = []
         records = sum(r.records for r in runs)
-        for i in range(len(ABLATION)):
+        for i in range(len(steps)):
             rate = bps(sum(r.ablation[i].records_matched for r in runs), records)
             precision = min((r.ablation[i].precision_bps for r in runs), default=10_000)
             mean_ms = sum(r.ablation[i].match_ms for r in runs) // max(len(runs), 1)
@@ -351,6 +412,9 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
     )
     add("")
 
+    if with_agent:
+        _render_agent(add, summaries, report)
+
     add("## Funnel")
     add("")
     add(
@@ -359,14 +423,19 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
         "stage's count includes those."
     )
     add("")
-    add("| Preset | Loop | Records | S1 | S2 | S3 | Left in exceptions | Ingest issues |")
-    add("|---|---|---|---|---|---|---|---|")
+    stage_names = ("S1", "S2", "S3", "agent") if with_agent else ("S1", "S2", "S3")
+    add(
+        "| Preset | Loop | Records | "
+        + " | ".join("Agent" if s == "agent" else s for s in stage_names)
+        + " | Left in exceptions | Ingest issues |"
+    )
+    add("|---|---|---|" + "---|" * len(stage_names) + "---|---|")
     for preset, runs in groups.items():
         for loop in (Loop.A, Loop.B):
             records = _loop_total(runs, loop, "records")
             stage_counts = [
                 sum(r.metrics.funnel.get(f"{loop.value}:{st}", 0) for r in runs)
-                for st in ("S1", "S2", "S3")
+                for st in stage_names
             ]
             left = records - sum(stage_counts)
             issues = sum(r.metrics.ingest_issues for r in runs) if loop is Loop.A else 0
@@ -525,3 +594,54 @@ def render_markdown(report: Report, max_rows: int = 200) -> str:
     add(f"Gate rejects across all runs: {rejects}.")
     add("")
     return "\n".join(lines)
+
+
+def _render_agent(
+    add: Callable[[str], None], summaries: dict[str, dict[str, int]], report: Report
+) -> None:
+    add("## Agent")
+    add("")
+    add(
+        "The controller agent works on the clusters of exceptions the matcher left. It sends a "
+        "cluster to the model only when the deterministic search finds a candidate resolution "
+        "for it; the rest go to review with the matcher's diagnosis. *Auto-resolved* matches "
+        "passed the gate and the policy (ADR-022). *False accepts* are auto-resolutions that "
+        "aren't exactly a ground-truth group; the false-accept rate is false accepts over "
+        "auto-resolutions. *Gate rejects* are agent proposals the gate blocked. *Declined* "
+        "counts clusters where the evidence allowed an auto-resolution but the model asked for "
+        "review."
+    )
+    add("")
+    add(
+        "| Preset | Clusters | Sent to model | Auto-resolved | False accepts (rate) | "
+        "Gate rejects | Declined | Left for review | Budget hits | Invalid replies | "
+        "Mean steps | Model calls (fresh / cached) | Agent time |"
+    )
+    add("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for preset, s in summaries.items():
+        if "agent_clusters" not in s:
+            continue
+        add(
+            f"| {preset} | {s['agent_clusters']:,} | {s['agent_asked_model']:,} | "
+            f"{s['agent_auto_resolved']:,} | {s['agent_false_accepts']} "
+            f"({_false_rate(s)}) | {s['agent_gate_rejects']} | "
+            f"{s['agent_declined_unique']} | {s['agent_needs_review']:,} | "
+            f"{s['agent_unresolved_budget']} | {s['agent_invalid_replies']} | "
+            f"{s['agent_mean_steps_x100'] / 100:.2f} | "
+            f"{s['agent_llm_fresh']:,} / {s['agent_llm_cached']:,} | "
+            f"{s['agent_ms_mean']:,} ms |"
+        )
+    add("")
+    down = sum(s.get("agent_unavailable_runs", 0) for s in summaries.values())
+    if down:
+        add(
+            f"The model was unavailable in {down} dataset(s): their residue went to review "
+            "marked *agent unavailable*, and their deterministic matches are unaffected."
+        )
+        add("")
+    add(
+        "Mean steps is model turns plus tool calls per cluster sent to the model. Agent time is "
+        "the mean per dataset, model calls included; cached replies cost almost nothing, so it "
+        "depends on how many calls were fresh."
+    )
+    add("")

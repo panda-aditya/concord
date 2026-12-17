@@ -128,7 +128,9 @@ class SqliteStore:
                 "SELECT result_json FROM runs WHERE run_id = ?", (result.run_id,)
             ).fetchone()
             if existing is not None:
-                if existing[0] != payload:
+                # Compare as parsed results, so a run stored by an older version (without a
+                # field added since, at its default) still counts as the same run.
+                if MatchResult.model_validate_json(existing[0]).model_dump_json() != payload:
                     raise ValueError(f"run {result.run_id} already stored with different content")
                 return
             db.execute(
