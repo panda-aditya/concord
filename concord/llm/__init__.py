@@ -10,6 +10,7 @@ from pathlib import Path
 from concord.llm.client import (
     BudgetExhaustedError,
     CallStats,
+    Exchange,
     LLMClient,
     LLMError,
     LLMRequest,
@@ -30,6 +31,7 @@ __all__ = [
     "DEFAULT_CACHE_DIR",
     "BudgetExhaustedError",
     "CallStats",
+    "Exchange",
     "LLMClient",
     "LLMError",
     "LLMRequest",

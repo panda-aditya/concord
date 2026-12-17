@@ -123,7 +123,7 @@ def _dedupe(
 
 
 def parse_ledger_csv(text: str) -> IngestResult[LedgerEntry]:
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text, newline=""))
     missing = {"id", "receipt", "amount_due", "created_at"} - set(reader.fieldnames or ())
     if missing:
         raise ValueError(f"ledger CSV is missing columns: {sorted(missing)}")
