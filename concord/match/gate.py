@@ -17,6 +17,7 @@ from concord.models import (
     LedgerEntry,
     Loop,
     MatchProposal,
+    ProposedJournalEntry,
     RazorpayTxn,
     RecordKind,
     RecordRef,
@@ -96,22 +97,33 @@ def lag_problem(credit: BankCredit, settlement: Settlement, config: MatchConfig)
     return None
 
 
-def _journal_problem(proposal: MatchProposal, delta: int) -> str | None:
-    """Why the proposal's journal entries don't account for `delta`, or None. Each entry must
-    move the loop's control account, and their signed effect must equal the delta exactly, so
-    an entry booking a shortfall can't explain an excess."""
-    entries = proposal.journal_entries
-    if delta == 0 and not entries:
-        return None
+def journal_effect(proposal: MatchProposal) -> tuple[int, tuple[ProposedJournalEntry, ...]]:
+    """The proposal's journal entries' signed effect on its loop's control account (a credit
+    adds, a debit subtracts), and the entries that don't move that account at all."""
     control = CONTROL_ACCOUNTS[proposal.loop]
     effect = 0
-    for je in entries:
+    stray: list[ProposedJournalEntry] = []
+    for je in proposal.journal_entries:
         if je.credit_account == control and je.debit_account != control:
             effect += je.amount
         elif je.debit_account == control and je.credit_account != control:
             effect -= je.amount
         else:
-            return f"journal entry {je.debit_account} / {je.credit_account} doesn't move {control}"
+            stray.append(je)
+    return effect, tuple(stray)
+
+
+def _journal_problem(proposal: MatchProposal, delta: int) -> str | None:
+    """Why the proposal's journal entries don't account for `delta`, or None. Each entry must
+    move the loop's control account, and their signed effect must equal the delta exactly, so
+    an entry booking a shortfall can't explain an excess."""
+    if delta == 0 and not proposal.journal_entries:
+        return None
+    control = CONTROL_ACCOUNTS[proposal.loop]
+    effect, stray = journal_effect(proposal)
+    if stray:
+        je = stray[0]
+        return f"journal entry {je.debit_account} / {je.credit_account} doesn't move {control}"
     if effect != delta:
         return f"journal entries move {control} by {effect}, but the delta is {delta}"
     return None
