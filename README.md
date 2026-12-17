@@ -27,7 +27,16 @@ The table is the deterministic stages alone, on 20 held-out synthetic datasets p
 
 The ceiling is the share of records that truly belong to a match; everything above it is a genuine exception that should go to a person. An unsafe accept is a bank credit that more than one set of settlements could pay, accepted anyway; the matcher's pick was right in all 47, but how far a near-miss UTR or an earlier match should narrow the candidates is an open decision (ADR-021). The gap between match rate and ceiling is what the agent is for.
 
-With the controller agent (a local 9B model through Ollama, behind the same gate; ADR-022) on held-out `hard`: match rate **90.67% → 91.58%** of a 91.83% ceiling, with **1 false accept in 380** auto-resolutions (0.26%). The model only ever confirms or vetoes a pairing the deterministic evidence found; it can't accept anything on its own say-so, and when it's down the run completes with the matcher's results. Details: [docs/EVAL.md](docs/EVAL.md#phase-5-results-agent-held-out-seeds).
+With the controller agent (a local 9B model through Ollama, behind the same gate; ADR-022), on the same held-out datasets:
+
+| Preset | Match rate, S1–S3 | Match rate, + agent | Ceiling | Agent auto-resolutions | Agent false accepts |
+|---|---|---|---|---|---|
+| easy | 98.98% | 98.98% | 98.98% | 0 | 0 |
+| realistic | 96.30% | 96.39% | 96.41% | 38 | 0 |
+| hard | 90.67% | **91.58%** | 91.83% | 380 | 1 (0.26%) |
+| adversarial | 80.39% | **83.82%** | 84.97% | 1,379 | 1 (0.07%) |
+
+The model only ever confirms or vetoes a pairing the deterministic evidence found; it can't accept anything on its own say-so, and when it's down the run completes with the matcher's results. Full report: [docs/results/phase-5-heldout.md](docs/results/phase-5-heldout.md); discussion, including the one case behind both false accepts: [docs/EVAL.md](docs/EVAL.md#phase-5-results-agent-held-out-seeds).
 
 ## Out of scope
 

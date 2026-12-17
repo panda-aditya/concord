@@ -133,25 +133,28 @@ The full report is [docs/results/phase-4-heldout.md](results/phase-4-heldout.md)
 
 ## Phase 5 results (agent, held-out seeds)
 
-The controller agent (ADR-022) runs on what S1–S3 leave, with `qwen3.5:9b` through Ollama on the laptop's RTX 4060 (8 GB). Its evidence rules and policy were fixed on tuning seeds 0–9 before any held-out seed was run. The full `hard` report is [docs/results/phase-5-heldout-hard.md](results/phase-5-heldout-hard.md); `uv run concord eval --presets hard --seeds 100-119 --n 2000 --agent` regenerates it, and a rerun answers every model call from the reply cache, so every number except the timings repeats.
+The controller agent (ADR-022) runs on what S1–S3 leave, with `qwen3.5:9b` through Ollama on the laptop's RTX 4060 (8 GB). Its evidence rules and policy were fixed on tuning seeds 0–9 before any held-out seed was run. The full report is [docs/results/phase-5-heldout.md](results/phase-5-heldout.md): 4 presets × seeds 100–119 × 2,000 orders, the same 80 datasets as Phase 4. `uv run concord eval --presets easy,realistic,hard,adversarial --seeds 100-119 --n 2000 --agent --max-rows 150` regenerates it. A rerun answers every model call from the reply cache, so every number except the timings repeats.
 
-| `hard`, seeds 100–119 | S1–S3 | S1–S3 + agent |
-|---|---|---|
-| Match rate (worst seed) | 90.67% (89.88%) | **91.58%** (90.96%) |
-| Ceiling | 91.83% | 91.83% |
-| Recall | 98.76% | 99.79% |
-| Precision (worst seed) | 99.99% (99.94%) | 99.99% (99.94%) |
-| Wrong accepts | 1 | 2 (1 matcher, 1 agent) |
-| Exceptions / 1k records | 70 | 63 |
-| Agent auto-resolutions | — | 380 |
-| **Agent false-accept rate** | — | **0.26%** (1 of 380) |
+| Preset | Match rate, S1–S3 | Match rate, + agent (worst seed) | Ceiling | Recall, S1–S3 → + agent | Agent auto-resolutions | Agent false accepts (rate) | Wrong accepts, all |
+|---|---|---|---|---|---|---|---|
+| easy | 98.98% | 98.98% (98.67%) | 98.98% | 100.00% → 100.00% | 0 | 0 | 0 |
+| realistic | 96.30% | 96.39% (95.94%) | 96.41% | 99.88% → 99.98% | 38 | 0 | 0 |
+| hard | 90.67% | **91.58%** (90.96%) | 91.83% | 98.76% → 99.79% | 380 | **1 (0.26%)** | 2 |
+| adversarial | 80.39% | 83.82% (82.77%) | 84.97% | 94.60% → 98.90% | 1,379 | 1 (0.07%) | 3 |
 
-- **Phase 5 target met:** on held-out `hard` the agent raises the match rate over S1–S3 by 0.91 points, closing 78% of the gap to the ceiling, with a false-accept rate of 0.26% (target ≤ 0.5%).
-- **Model use:** of 5,990 clusters, 412 had a candidate the evidence found and went to the model: 445 calls in all, 22 per 2,000-order dataset, about 2 minutes of GPU time per dataset. The model asked for review on none of the auto-resolvable cases; it returned an invalid reply twice (each retried, then sent to review). The gate blocked 3 proposals, all suggestions for review that broke an invariant, so none reached a reviewer.
-- **The one false accept** (seed 114) is a ledger entry whose real payment was disputed and lost; the matcher had put the entry, that payment and its adjustment into a `dispute_hold` exception. The agent paired the entry with an unbooked payment of the same ₹299 made minutes later, whose receipt (`INV-000807`) is two characters from the entry's (`INV-000815`). A rule that blocks a pairing when the entry's exact receipt belongs to another order would have stopped it; it isn't applied here, because changing the rules after seeing held-out numbers would invalidate them (Protocol above). Testing it needs the tuning seeds and a fresh held-out range.
-- **Model down:** with `--llm-down` the same 20 datasets all complete, the match rate is the matcher's 90.67%, nothing is auto-resolved, and every cluster goes to review marked "agent unavailable".
-- **Tuning seeds** (0–9, the first-round code): 210 auto-resolved, 0 false, match rate 90.66% → 91.64%.
-- The other presets' held-out results with the agent are in progress and will be added here.
+*Wrong accepts, all* counts the matcher's too: the three `receipt_edit1` accepts from Phase 4 are still there (one on `hard`, two on `adversarial`), plus one by the agent on each of `hard` and `adversarial`.
+
+- **Phase 5 target met:** on held-out `hard` the agent raises the match rate over S1–S3 by 0.91 points, closing 78% of the gap to the ceiling, with a false-accept rate of 0.26% (target ≤ 0.5%). On `adversarial` it adds 3.43 points, closing 75% of the gap, at 0.07%. On `realistic` the matcher leaves little (0.11 points to the ceiling) and the agent takes 0.09 of it. On `easy` the evidence finds no candidate, so the model is never called.
+- **Both false accepts are the same case:** seed 114, which `hard` and `adversarial` generate alike for this order. A ledger entry's real payment had been disputed and lost, and the matcher had put the entry, that payment and its adjustment into a `dispute_hold` exception. The agent paired the entry with an unbooked payment of the same ₹299 made minutes later, whose receipt (`INV-000807`) is two characters from the entry's (`INV-000815`). A rule that blocks a pairing when the entry's exact receipt belongs to another order would have stopped it. It isn't applied here, because changing the rules after seeing held-out numbers would invalidate them (Protocol above). Testing it needs the tuning seeds and a fresh held-out range.
+- **Model use:** the model sees a cluster only when the evidence has a candidate for it: 412 of 5,990 clusters on `hard` (445 calls, 22 per dataset) and 1,565 of 12,202 on `adversarial` (1,744 calls, 87 per dataset), at about 5 s a call. That is about 2 minutes of GPU time per `hard` dataset and 7 per `adversarial` one.
+  - The model vetoed one auto-resolvable pairing (on `adversarial`), and that case went to review.
+  - It returned 16 invalid replies; each was retried once, then sent to review.
+  - The gate blocked 24 proposals, all suggestions for review that broke an invariant, so no reviewer saw them.
+  - 30 clusters ran out of their turn or tool budget and went to review.
+- **Loop B gains nothing from the agent by design** (review only, ADR-022): its unsafe accepts (47) and justified abstentions (113) are the matcher's, unchanged from Phase 4.
+- **Model down:** `concord eval --presets hard --seeds 100-119 --n 2000 --llm-down` completes all 20 datasets. The match rate is the matcher's 90.67%, nothing is auto-resolved, and every cluster goes to review marked "agent unavailable".
+- **Tuning seeds** (`hard` 0–9, first-round code): 210 auto-resolved, 0 false, match rate 90.66% → 91.64%.
+- Records/s in the report includes the model's time, so with the agent it says more about the GPU than the matcher. The `hard` run there was answered entirely from the reply cache and the others mostly fresh, which is why their timings aren't comparable.
 
 ## Targets (from the plan)
 
