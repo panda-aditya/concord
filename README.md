@@ -4,7 +4,7 @@ An AI finance controller that closes the payment-reconciliation loop for an Indi
 
 > Deterministic matching does the 90% that's arithmetic. A bounded AI agent handles the messy 10%, and it can't make up a match, because every proposal has to pass the books.
 
-Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status: Phase 4 (eval harness: metrics, ablation and report on held-out seeds).**
+Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status: Phase 8 (dashboard and demo).**
 
 ## What it does
 
@@ -13,6 +13,18 @@ Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status
 - Hands the residue to a bounded agent with read-only tools, which proposes resolutions that must pass the same gate.
 - Leaves a short, prioritised exception queue, each with a plain-English diagnosis and a proposed resolution.
 - Records every decision in a hash-chained audit log that can be replayed byte for byte.
+
+## Dashboard
+
+Four server-rendered screens over a run recorded in the results store. Accept and reject write an audit event and nothing else.
+
+| Run overview | Exception queue |
+|---|---|
+| ![Run overview: match rate, precision, money reconciled vs in exceptions, throughput and the stage funnel](docs/images/dashboard-overview.jpg) | ![Exception queue sorted by money at risk, with diagnoses and accept/reject](docs/images/dashboard-exceptions.jpg) |
+| **Match explorer** | **Audit timeline** |
+| ![Match explorer: a bank credit paid by four settlements, with the rule, records and arithmetic](docs/images/dashboard-explorer.jpg) | ![Audit timeline with a verified hash chain](docs/images/dashboard-audit.jpg) |
+
+The run shown is a `hard` month with the model server down: the agent's cases went to review marked "agent unavailable", and the deterministic matches are unaffected.
 
 ## Results so far
 
@@ -49,6 +61,12 @@ The model only ever confirms or vetoes a pairing the deterministic evidence foun
 Requires [uv](https://docs.astral.sh/uv/) and Node.js 24.
 
 ```bash
+scripts/demo.sh   # install, generate two months, reconcile, verify, then serve http://127.0.0.1:3000
+```
+
+Or step by step:
+
+```bash
 uv sync
 uv run pytest
 uv run concord make-dataset --preset realistic --n 5000   # writes data/realistic-s0-n5000/
@@ -57,11 +75,11 @@ uv run concord replay <run_id> --db data/concord.db   # rebuild the run from its
 uv run concord verify <run_id> --db data/concord.db   # check the audit hash chain only
 uv run concord eval --seeds 100-104 --n 2000   # full report in reports/<id>/report.md
 uv run concord eval-baseline                  # the CI regression gate
-uv run uvicorn concord.api.app:app --reload   # http://localhost:8000/health
+uv run concord serve --db data/concord.db    # the dashboard API on http://127.0.0.1:8000
 
 cd web
 npm ci
-npm run dev                                   # http://localhost:3000
+npm run dev                                   # the dashboard on http://127.0.0.1:3000 (this machine only)
 ```
 
 ## Docs
