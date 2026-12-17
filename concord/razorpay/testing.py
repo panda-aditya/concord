@@ -40,6 +40,8 @@ class _Refund:
     payment_id: str
     amount: int
     created_at: int
+    status: str = "processed"
+    receipt: str | None = None
     settlement_id: str | None = None
     settled_at: int | None = None
 
@@ -54,6 +56,10 @@ class FakeRazorpay:
     gst_percent: int = 18
     settlement_fetch_available: bool = False
     """The settlement fetch endpoints are "coming soon" in test mode."""
+    refund_status: str = "processed"
+    """Status of the next refunds: `processed`, `pending` or `failed`."""
+    lose_next_reply: bool = False
+    """Carry out the next write, then fail as if the connection dropped before the reply."""
     orders: dict[str, Json] = field(default_factory=dict[str, Json])
     payments: dict[str, _Payment] = field(default_factory=dict[str, _Payment])
     refunds: dict[str, _Refund] = field(default_factory=dict[str, _Refund])
@@ -124,7 +130,9 @@ class FakeRazorpay:
             p for p in self.payments.values() if p.status in ("captured", "refunded")
             and p.settlement_id is None
         ]  # fmt: skip
-        refunds = [r for r in self.refunds.values() if r.settlement_id is None]
+        refunds = [
+            r for r in self.refunds.values() if r.settlement_id is None and r.status != "failed"
+        ]
         if not payments and not refunds:
             return None
         settlement_id = self._id("setl_")
@@ -148,7 +156,26 @@ class FakeRazorpay:
         body: Json | None = None,
     ) -> Json:
         self.calls.append((method, path))
+        reply = self._route(method, path, query, body)
+        if method == "POST" and self.lose_next_reply:
+            self.lose_next_reply = False
+            raise RazorpayError(0, "UNREACHABLE", "connection dropped before the reply")
+        return reply
+
+    def _route(
+        self,
+        method: str,
+        path: str,
+        query: Mapping[str, str | int] | None,
+        body: Json | None,
+    ) -> Json:
         parts = path.strip("/").split("/")
+        if method == "GET" and parts == ["v1", "orders"]:
+            receipt = (query or {}).get("receipt")
+            items: list[JsonValue] = [
+                dict(o) for o in self.orders.values() if receipt is None or o["receipt"] == receipt
+            ]
+            return {"entity": "collection", "count": len(items), "items": items}
         if method == "POST" and parts == ["v1", "orders"]:
             return self._create_order(body or {})
         if (
@@ -163,6 +190,8 @@ class FakeRazorpay:
                 return self._capture(parts[2], body or {})
             if parts[3] == "refund":
                 return self._refund(parts[2], body or {})
+        if method == "GET" and len(parts) == 4 and parts[::3] == ["v1", "refunds"]:
+            return self._payment_refunds(parts[2])
         if method == "GET" and parts == ["v1", "settlements", "recon", "combined"]:
             return self._recon(query or {})
         if method == "GET" and len(parts) == 3 and parts[:2] == ["v1", "settlements"]:
@@ -238,24 +267,46 @@ class FakeRazorpay:
         amount = body.get("amount", p.amount - p.refunded)
         if not isinstance(amount, int) or not 100 <= amount <= p.amount - p.refunded:
             raise RazorpayError(400, "BAD_REQUEST_ERROR", "Refund amount is invalid")
+        receipt = body.get("receipt")
+        if receipt is not None and any(
+            r.payment_id == p.id and r.receipt == receipt for r in self.refunds.values()
+        ):
+            raise RazorpayError(400, "BAD_REQUEST_ERROR", "Refund receipt is already used")
         refund = _Refund(
-            id=self._id("rfnd_"), payment_id=p.id, amount=amount, created_at=self._ts()
+            id=self._id("rfnd_"),
+            payment_id=p.id,
+            amount=amount,
+            created_at=self._ts(),
+            status=self.refund_status,
+            receipt=receipt if isinstance(receipt, str) else None,
         )
         self.refunds[refund.id] = refund
-        p.refunded += amount
-        if p.refunded == p.amount:
-            p.status = "refunded"
+        if refund.status != "failed":
+            p.refunded += amount
+            if p.refunded == p.amount:
+                p.status = "refunded"
         self.tick()
+        return self._refund_json(refund)
+
+    def _refund_json(self, refund: _Refund) -> Json:
         return {
             "id": refund.id,
             "entity": "refund",
-            "amount": amount,
+            "amount": refund.amount,
             "currency": "INR",
-            "payment_id": p.id,
-            "receipt": body.get("receipt"),
-            "status": "processed",
+            "payment_id": refund.payment_id,
+            "receipt": refund.receipt,
+            "status": refund.status,
             "created_at": refund.created_at,
         }
+
+    def _payment_refunds(self, payment_id: str) -> Json:
+        if payment_id not in self.payments:
+            raise RazorpayError(400, "BAD_REQUEST_ERROR", "The id provided does not exist")
+        items: list[JsonValue] = [
+            self._refund_json(r) for r in self.refunds.values() if r.payment_id == payment_id
+        ]
+        return {"entity": "collection", "count": len(items), "items": items}
 
     def _recon_rows(self) -> list[tuple[int, Json]]:
         rows: list[tuple[int, Json]] = []

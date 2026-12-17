@@ -19,13 +19,17 @@ import random
 from enum import StrEnum
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from concord.razorpay.api import Json, ReconClient, TestModeSeeder
+from concord.razorpay.keys import check_test_key
 
 MANIFEST = "manifest.json"
 MANIFEST_VERSION = 1
 CHECKOUT_PAGE = "checkout.html"
+MAX_TAG = 20
+MAX_RECEIPT = 40
+"""Razorpay's limit on an order's or refund's receipt."""
 
 _PRICES_RUPEES = (199, 299, 499, 799, 999, 1499, 1999, 2499)
 
@@ -52,6 +56,13 @@ class SeedRefund(_Model):
     id: str
     payment_id: str
     amount: int
+    status: str
+    """`pending`, `processed` or `failed`, as Razorpay last reported it."""
+
+    @property
+    def live(self) -> bool:
+        """A failed refund returned nothing and never reaches a settlement."""
+        return self.status != "failed"
 
 
 class SeedOrder(_Model):
@@ -74,6 +85,10 @@ class SeedOrder(_Model):
     def captured(self) -> list[SeedPayment]:
         return [p for p in self.payments if p.status in ("captured", "refunded")]
 
+    @property
+    def live_refunds(self) -> list[SeedRefund]:
+        return [r for r in self.refunds if r.live]
+
 
 class Manifest(_Model):
     version: int = MANIFEST_VERSION
@@ -85,6 +100,12 @@ class Manifest(_Model):
     settlement_api: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
     """What `GET /v1/settlements/:id` returned for each settlement pulled, or its error."""
 
+    @field_validator("key_id")
+    @classmethod
+    def _test_key(cls, value: str) -> str:
+        check_test_key(value)
+        return value
+
     def order(self, order_id: str) -> SeedOrder | None:
         return next((o for o in self.orders if o.order_id == order_id), None)
 
@@ -92,10 +113,12 @@ class Manifest(_Model):
 def plan(run_tag: str, seed: int, n_orders: int, key_id: str) -> Manifest:
     """A deterministic plan for `n_orders` orders (at least 4): mostly paid, one fully
     refunded, one partly refunded, and the last left unpaid."""
-    if n_orders < 4:
-        raise ValueError("plan at least 4 orders: paid, fully refunded, partly refunded, unpaid")
-    if not run_tag.isalnum():
-        raise ValueError("run_tag must be letters and digits")
+    if not 4 <= n_orders <= 100:
+        raise ValueError(
+            "plan 4 to 100 orders (at least: paid, fully refunded, partly refunded, unpaid)"
+        )
+    if not (run_tag.isascii() and run_tag.isalnum() and len(run_tag) <= MAX_TAG):
+        raise ValueError(f"run_tag must be 1 to {MAX_TAG} ASCII letters and digits")
     r = random.Random(f"concord:razorpay-seed:{seed}")
     orders: list[SeedOrder] = []
     for n in range(1, n_orders + 1):
@@ -151,23 +174,38 @@ def _str(value: JsonValue, what: str) -> str:
     return value
 
 
-def create_orders(seeder: TestModeSeeder, manifest: Manifest, directory: Path) -> list[str]:
-    """Create the orders not created yet. Saves the manifest after each one."""
+def create_orders(
+    client: ReconClient, seeder: TestModeSeeder, manifest: Manifest, directory: Path
+) -> list[str]:
+    """Create the orders not created yet, saving the manifest after each one.
+
+    An order whose reply was lost (the process stopped, or the connection dropped) may exist on
+    Razorpay without its id here, so each is looked up by receipt first and adopted if it's
+    the same order.
+    """
     log: list[str] = []
     for order in manifest.orders:
         if order.order_id is not None:
             continue
-        reply = seeder.create_order(
-            order.amount,
-            order.receipt,
-            {"concord_run": manifest.run_tag, "plan": order.plan.value},
-        )
+        existing = client.orders_by_receipt(order.receipt)
+        if len(existing) > 1:
+            raise ValueError(f"{len(existing)} orders on the account carry {order.receipt}")
+        if existing:
+            reply = existing[0]
+            verb = "found"
+        else:
+            reply = seeder.create_order(
+                order.amount,
+                order.receipt,
+                {"concord_run": manifest.run_tag, "plan": order.plan.value},
+            )
+            verb = "created"
         if reply.get("amount") != order.amount or reply.get("receipt") != order.receipt:
-            raise ValueError(f"order for {order.receipt} came back different: {reply}")
+            raise ValueError(f"the order for {order.receipt} isn't the one planned: {reply}")
         order.order_id = _str(reply.get("id"), "order id")
         order.created_at = _int(reply.get("created_at"), "order created_at")
         save_manifest(directory, manifest)
-        log.append(f"created {order.order_id} for {order.receipt} ({order.amount} paise)")
+        log.append(f"{verb} {order.order_id} for {order.receipt} ({order.amount} paise)")
     return log
 
 
@@ -177,6 +215,7 @@ def checkout_page(manifest: Manifest) -> str:
     It carries the public key id only. Pay with Razorpay's test methods (for example Netbanking,
     any bank, then "Success"); no real money moves in test mode.
     """
+    check_test_key(manifest.key_id)
     rows: list[str] = []
     payable: list[dict[str, JsonValue]] = []
     for order in manifest.orders:
@@ -265,12 +304,23 @@ def _payment(item: Json) -> SeedPayment:
     )
 
 
+def _refund(item: Json, payment_id: str) -> SeedRefund:
+    return SeedRefund(
+        id=_str(item.get("id"), "refund id"),
+        payment_id=payment_id,
+        amount=_int(item.get("amount"), "refund amount"),
+        status=_str(item.get("status"), "refund status"),
+    )
+
+
 def capture_and_refund(
     client: ReconClient, seeder: TestModeSeeder, manifest: Manifest, directory: Path
 ) -> list[str]:
     """Record each order's payments, capture authorized ones, then issue the planned refunds.
 
-    A refund is issued only once: the manifest records it before anything else happens.
+    What has been refunded is read back from Razorpay each time, not from the manifest, so a
+    refund whose reply was lost is found instead of issued again, and a refund that failed is
+    issued again instead of counted.
     """
     log: list[str] = []
     for order in manifest.orders:
@@ -283,7 +333,14 @@ def capture_and_refund(
                 p.status = _str(reply.get("status"), "payment status")
                 log.append(f"captured {p.id} ({p.amount} paise) for {order.receipt}")
         order.payments = sorted(payments, key=lambda p: p.id)
+        order.refunds = sorted(
+            (_refund(item, p.id) for p in order.captured for item in client.payment_refunds(p.id)),
+            key=lambda r: r.id,
+        )
         save_manifest(directory, manifest)
+        for r in order.refunds:
+            if not r.live:
+                log.append(f"warning: refund {r.id} for {order.receipt} failed")
         captured = order.captured
         if order.plan is Plan.LEAVE_UNPAID:
             if captured:
@@ -294,18 +351,13 @@ def capture_and_refund(
             continue
         if len(captured) > 1:
             log.append(f"warning: {order.receipt} has {len(captured)} captured payments")
-        refunded = sum(r.amount for r in order.refunds)
+        refunded = sum(r.amount for r in order.live_refunds)
         if order.refund_amount and refunded < order.refund_amount:
             payment = captured[0]
             amount = order.refund_amount - refunded
-            reply = seeder.refund(payment.id, amount, f"R-{order.receipt}")
-            order.refunds.append(
-                SeedRefund(
-                    id=_str(reply.get("id"), "refund id"),
-                    payment_id=payment.id,
-                    amount=_int(reply.get("amount"), "refund amount"),
-                )
-            )
+            receipt = f"R-{order.receipt}-{len(order.refunds) + 1}"
+            reply = seeder.refund(payment.id, amount, receipt)
+            order.refunds.append(_refund(reply, payment.id))
             save_manifest(directory, manifest)
             log.append(f"refunded {amount} paise of {payment.id} for {order.receipt}")
     return log
@@ -317,6 +369,6 @@ def expected_entities(manifest: Manifest) -> dict[str, str]:
     for order in manifest.orders:
         for p in order.captured:
             expected[p.id] = order.receipt
-        for r in order.refunds:
+        for r in order.live_refunds:
             expected[r.id] = order.receipt
     return expected

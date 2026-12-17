@@ -15,7 +15,7 @@ KEY_ID_VAR = "RAZORPAY_KEY_ID"
 KEY_SECRET_VAR = "RAZORPAY_KEY_SECRET"
 
 
-class RazorpayConfigError(Exception):
+class RazorpayConfigError(ValueError):
     """Keys are missing, malformed, or not test-mode keys."""
 
 

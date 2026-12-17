@@ -42,11 +42,13 @@ def _seed(args: argparse.Namespace) -> int:
     directory: Path = args.out or RUNS_DIR / run_tag
     if (directory / "manifest.json").exists():
         manifest = load_manifest(directory)
+        _same_key(manifest.key_id, transport.key_id)
         print(f"resuming {directory}")
     else:
         manifest = plan(run_tag, args.seed, args.orders, transport.key_id)
         save_manifest(directory, manifest)
-    for line in create_orders(TestModeSeeder(transport), manifest, directory):
+    seeder = TestModeSeeder(transport)
+    for line in create_orders(ReconClient(transport), seeder, manifest, directory):
         print(line)
     page = directory / CHECKOUT_PAGE
     page.write_text(checkout_page(manifest), encoding="utf-8", newline="\n")
@@ -131,7 +133,13 @@ def _guard(step: Callable[[argparse.Namespace], int]) -> Callable[[argparse.Name
     def run(args: argparse.Namespace) -> int:
         try:
             return step(args)
-        except (RazorpayConfigError, RazorpayError, SmokeError, FileNotFoundError) as exc:
+        except (
+            RazorpayConfigError,
+            RazorpayError,
+            SmokeError,
+            FileNotFoundError,
+            ValueError,
+        ) as exc:
             raise SystemExit(f"razorpay: {exc}") from exc
 
     return run

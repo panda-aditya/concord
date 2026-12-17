@@ -10,6 +10,7 @@ and push everything through the same pipeline as the synthetic datasets.
 """
 
 import json
+import math
 import time
 from collections import defaultdict
 from collections.abc import Callable
@@ -119,6 +120,10 @@ def pull(
 ) -> PullResult:
     """Poll the recon endpoint until every expected row is in a processed settlement (or
     `wait_s` runs out), then write `recon.json` and try the settlement fetch endpoint."""
+    if not (math.isfinite(wait_s) and wait_s >= 0):
+        raise ValueError("wait_s must be a finite number of seconds, 0 or more")
+    if not (math.isfinite(poll_s) and poll_s > 0):
+        raise ValueError("poll_s must be a finite number of seconds, more than 0")
     if not expected_entities(manifest):
         raise SmokeError("no captured payments yet; pay on the checkout page, then run capture")
     deadline = clock() + wait_s
@@ -126,11 +131,12 @@ def pull(
         result = _pull_once(client, manifest, today())
         if not result.missing:
             break
-        if clock() + poll_s > deadline:
+        remaining = deadline - clock()
+        if remaining <= 0:
             log(f"{len(result.missing)} rows not in a processed settlement yet; run pull again")
             break
         log(f"waiting for {len(result.missing)} rows to settle ({result.fetched} rows so far)")
-        sleep(poll_s)
+        sleep(min(poll_s, remaining))
     envelope: Json = {"entity": "collection", "count": len(result.kept), "items": [*result.kept]}
     write_json(directory / RECON, envelope)
     for settlement_id in sorted({str(r.get("settlement_id")) for r in result.kept}):
@@ -155,7 +161,7 @@ def ledger_entries(manifest: Manifest) -> list[LedgerEntry]:
     for order in manifest.orders:
         if order.order_id is None or order.created_at is None:
             continue
-        refunded = sum(r.amount for r in order.refunds)
+        refunded = sum(r.amount for r in order.live_refunds)
         meta = {"rzp_order_id": order.order_id}
         if not order.captured:
             due, status = order.amount, LedgerStatus.OPEN
@@ -202,7 +208,7 @@ def build_truth(
             continue
         ledger_ref = RecordRef(kind=RecordKind.LEDGER, id=order.ledger_id)
         members = [by_id[p.id] for p in order.captured if p.id in by_id]
-        members += [by_id[r.id] for r in order.refunds if r.id in by_id]
+        members += [by_id[r.id] for r in order.live_refunds if r.id in by_id]
         used.update(t.entity_id for t in members)
         if not members:
             exceptions.append((
@@ -223,18 +229,21 @@ def build_truth(
         if t.type is TxnType.PAYMENT:
             group = [t, *refunds_of.get(t.entity_id, [])]
             grouped.update(x.entity_id for x in group)
+            # What the merchant would be owed for it: the payment less what was refunded.
+            at_risk = max(0, t.amount - sum(x.amount for x in group[1:]))
             exceptions.append((
                 Loop.A, ExceptionCategory.ORPHAN_PAYMENT, tuple(_txn_ref(x) for x in group),
-                t.amount, "payment from outside this run, with no ledger entry",
+                at_risk, "payment from outside this run, with no ledger entry",
             ))  # fmt: skip
     for t in others:
         if t.entity_id in grouped:
             continue
-        category = (
-            ExceptionCategory.ORPHAN_PAYMENT
-            if t.type is TxnType.REFUND
-            else ExceptionCategory.ADJUSTMENT
-        )
+        if t.type is TxnType.REFUND:
+            category = ExceptionCategory.ORPHAN_PAYMENT
+        elif t.dispute_id:
+            category = ExceptionCategory.DISPUTE_HOLD
+        else:
+            category = ExceptionCategory.ADJUSTMENT
         exceptions.append(
             (Loop.A, category, (_txn_ref(t),), abs(t.net), f"{t.type.value} from outside this run")
         )
@@ -349,10 +358,13 @@ def build(directory: Path, bank_preset: str = "realistic") -> SmokeRun:
     if recon.issues:
         raise SmokeError("recon rows Concord can't read: " + "; ".join(recon.issues))
     txns = list(recon.records)
-    present = {t.entity_id for t in txns}
-    missing = sorted(e for e in expected_entities(manifest) if e not in present)
+    processed = {t.entity_id for t in txns if t.settlement_utr}
+    missing = sorted(e for e in expected_entities(manifest) if e not in processed)
     if missing:
-        raise SmokeError(f"{len(missing)} of this run's rows aren't in {RECON}; run pull again")
+        raise SmokeError(
+            f"{len(missing)} of this run's rows aren't in a processed settlement in {RECON}; "
+            "run pull again"
+        )
     settlements = list(derive_settlements(txns).records)
     bank_config = preset_config(bank_preset, max(1, len(manifest.orders)))
     truth, bank_csv = build_truth(manifest, txns, settlements, bank_config)

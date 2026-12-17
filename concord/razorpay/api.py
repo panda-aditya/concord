@@ -26,7 +26,6 @@ from concord.razorpay.keys import TestKeys, check_test_key
 API_BASE = "https://api.razorpay.com"
 RECON_PAGE_SIZE = 1000
 """The API's maximum `count` for the recon endpoint."""
-MAX_RECON_PAGES = 100
 
 type Json = dict[str, JsonValue]
 
@@ -52,6 +51,17 @@ class Transport(Protocol):
         query: Mapping[str, str | int] | None = None,
         body: Json | None = None,
     ) -> Json: ...
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects: urllib would send the Basic credentials on to the new location."""
+
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        del args, kwargs
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirects())
 
 
 @dataclass(frozen=True)
@@ -84,9 +94,11 @@ class HttpTransport:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+            with _OPENER.open(request, timeout=self.timeout_s) as response:
                 payload = response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                raise RazorpayError(exc.code, "REDIRECT", "redirects are refused") from exc
             raise _api_error(exc.code, _read_error_body(exc)) from exc
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             raise RazorpayError(0, "UNREACHABLE", str(exc)) from exc
@@ -144,42 +156,39 @@ class ReconClient:
     def _get(self, path: str, query: Mapping[str, str | int] | None = None) -> Json:
         return self._transport.request("GET", path, query)
 
-    def recon_combined(self, day: date, page_size: int = RECON_PAGE_SIZE) -> list[Json]:
-        """Every row `GET /v1/settlements/recon/combined` returns for one (IST) day, all pages.
+    def recon_combined(self, day: date, count: int = RECON_PAGE_SIZE) -> list[Json]:
+        """Every row `GET /v1/settlements/recon/combined` returns for one (IST) day.
 
-        The docs don't say whether `skip` counts rows or settlements (DOMAIN.md, to verify), so
-        paging stops at the first short page and rows seen on an earlier page are dropped.
+        Fetches one page. The docs leave unclear whether `count` and `skip` count rows or
+        settlements (DOMAIN.md, to verify), and paging by the wrong unit skips or repeats rows,
+        so a page that could have been cut short under either reading is an error instead of a
+        guess. A smoke run's few dozen rows are far below the limit.
         """
-        if not 1 <= page_size <= RECON_PAGE_SIZE:
-            raise ValueError(f"page_size must be 1 to {RECON_PAGE_SIZE}")
-        rows: list[Json] = []
-        seen: set[str] = set()
-        skip = 0
-        for _ in range(MAX_RECON_PAGES):
-            page = _items(
-                self._get(
-                    "/v1/settlements/recon/combined",
-                    {
-                        "year": day.year,
-                        "month": day.month,
-                        "day": day.day,
-                        "count": page_size,
-                        "skip": skip,
-                    },
-                )
+        if not 1 <= count <= RECON_PAGE_SIZE:
+            raise ValueError(f"count must be 1 to {RECON_PAGE_SIZE}")
+        rows = _items(
+            self._get(
+                "/v1/settlements/recon/combined",
+                {"year": day.year, "month": day.month, "day": day.day, "count": count, "skip": 0},
             )
-            for item in page:
-                key = json.dumps(item, sort_keys=True)
-                if key not in seen:
-                    seen.add(key)
-                    rows.append(item)
-            if len(page) < page_size:
-                return rows
-            skip += len(page)
-        raise RazorpayError(0, "TOO_MANY_PAGES", f"more than {MAX_RECON_PAGES} pages for {day}")
+        )
+        settlements = {str(row.get("settlement_id")) for row in rows}
+        if len(rows) >= count or len(settlements) >= count:
+            raise RazorpayError(
+                0, "MAYBE_TRUNCATED", f"{day}: {len(rows)} rows may be only the first page"
+            )
+        return rows
 
     def order_payments(self, order_id: str) -> list[Json]:
         return _items(self._get(f"/v1/orders/{_path_id(order_id)}/payments"))
+
+    def orders_by_receipt(self, receipt: str) -> list[Json]:
+        """Orders carrying this receipt (`GET /v1/orders?receipt=`)."""
+        return _items(self._get("/v1/orders", {"receipt": receipt, "count": 100}))
+
+    def payment_refunds(self, payment_id: str) -> list[Json]:
+        """A payment's refunds, whatever their status (`GET /v1/payments/:id/refunds`)."""
+        return _items(self._get(f"/v1/payments/{_path_id(payment_id)}/refunds", {"count": 100}))
 
     def settlement(self, settlement_id: str) -> Json:
         """`GET /v1/settlements/:id`. Documented as "coming soon" in test mode, so callers should
