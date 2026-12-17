@@ -1,6 +1,7 @@
 """Command-line entry point."""
 
 import argparse
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -142,6 +143,7 @@ def _match(args: argparse.Namespace) -> int:
     for issue in inputs.issues:
         print(f"ingest: {issue}")
     config = MatchConfig(stages=_parse_stages(args.stages))
+    started = time.perf_counter()
     matched = result = run_matcher(inputs, config)
     agent_line = ""
     agent_run: AgentRun | None = None
@@ -187,9 +189,12 @@ def _match(args: argparse.Namespace) -> int:
     for name in sorted(categories):
         print(f"    {name}: {categories[name]}")
 
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
     truth_path = directory / "truth.json"
+    truth_json: str | None = None
     if truth_path.is_file():
-        truth = Truth.model_validate_json(truth_path.read_text(encoding="utf-8"))
+        truth_json = truth_path.read_bytes().decode("utf-8")
+        truth = Truth.model_validate_json(truth_json)
         s = score(result, truth)
         for loop in s.loops:
             print(
@@ -203,9 +208,10 @@ def _match(args: argparse.Namespace) -> int:
             f"(ceiling {format_bps(s.ceiling_bps)}), {len(s.wrong_matches)} wrong"
         )
     if args.db is not None:
+        store = SqliteStore(args.db)
         try:
             record_run(
-                SqliteStore(args.db),
+                store,
                 texts,
                 config,
                 matched,
@@ -214,6 +220,7 @@ def _match(args: argparse.Namespace) -> int:
                 client.transcript if client is not None else (),
                 label=directory.name,
             )
+            store.save_extras(result.run_id, datetime.now(UTC), elapsed_ms, truth_json)
         except ValueError as exc:
             raise SystemExit(f"not saved: {exc}") from exc
         print(f"saved to {Path(args.db).as_posix()} with its audit log")
@@ -250,6 +257,18 @@ def _review(args: argparse.Namespace) -> int:
     except (KeyError, ValueError) as exc:
         raise SystemExit(str(exc)) from None
     print(f"recorded: {args.reviewer} {args.decision}ed {args.exception_id} in {args.run_id}")
+    return 0
+
+
+def _serve(args: argparse.Namespace) -> int:
+    import uvicorn  # only this command needs it
+
+    from concord.api.app import create_app
+
+    if not args.db.is_file():
+        raise SystemExit(f"{args.db} doesn't exist; record a run with `concord match --db` first")
+    # Loopback only: the API has no sign-in, and it can record review decisions.
+    uvicorn.run(create_app(args.db), host="127.0.0.1", port=args.port, log_level="warning")
     return 0
 
 
@@ -399,6 +418,11 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--note", default="")
     review.add_argument("--db", type=Path, required=True, help="SQLite results store")
     review.set_defaults(handler=_review)
+
+    serve = sub.add_parser("serve", help="serve the dashboard API over a results store")
+    serve.add_argument("--db", type=Path, required=True, help="SQLite results store")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.set_defaults(handler=_serve)
 
     gate = sub.add_parser("eval-baseline", help="check (or --update) the CI regression baseline")
     gate.add_argument("--file", type=Path, default=Path("eval/baseline.json"))

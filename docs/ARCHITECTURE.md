@@ -27,6 +27,37 @@ Concord ingests three sources, matches them with a deterministic pipeline, hands
           Audit log (append-only, hash-chained)  ·  Results store  ·  Eval harness  ·  API  ·  Dashboard
 ```
 
+### How a run flows
+
+```mermaid
+flowchart TB
+    subgraph sources[Sources]
+        L[Ledger CSV]
+        R[Razorpay recon JSON]
+        B[Bank statement CSV]
+    end
+    L & R & B --> I[Ingest: canonical records, paise ints, dedupe]
+    I --> S1[S1 exact keys] --> S2[S2 fuzzy keys] --> S3[S3 amount + time, subset-sum]
+    S1 & S2 & S3 -- proposals --> G{Invariant gate}
+    G -- accept --> M[(Matches)]
+    G -- reject --> GR[Gate rejects]
+    S3 -- residue --> T[Agent triage: clusters + deterministic candidates]
+    subgraph agent[Controller agent loop, bounded]
+        T --> Q{Unique candidate?}
+        Q -- yes --> LLM[Local model: confirm or veto, read-only tools]
+        LLM --> G2{Same invariant gate}
+        G2 --> P{Policy: confidence, uniqueness}
+    end
+    P -- auto-resolve --> M
+    P -- otherwise --> X[(Exceptions: diagnosis + proposal)]
+    Q -- no --> X
+    LLM -. model down .-> X
+    M & X & GR --> A[(Audit log: one hash chain per run)]
+    A --> ST[(SQLite store: result, input blobs, extras)]
+    ST --> API[FastAPI, 127.0.0.1] --> W[Next.js dashboard]
+    W -- accept / reject --> API -- review_decision event --> A
+```
+
 ## Components
 
 | Package | Responsibility | Depends on |
@@ -41,7 +72,7 @@ Concord ingests three sources, matches them with a deterministic pipeline, hands
 | `concord.audit` | Append-only event log with `hash = sha256(prev_hash + canonical_json(event))`, chain verification and replay. | models, store |
 | `concord.store` | Repository interface with a SQLite implementation (Postgres is a swap). | models |
 | `concord.eval` | Metrics against ground truth, the eval's own ambiguity check, the ablation runner, `report.md` and JSON, and the CI regression baseline. | everything above |
-| `concord.api` | Read-only FastAPI app for the dashboard. The one write is a human review decision, stored as an audit event. | store, audit |
+| `concord.api` | FastAPI app for the dashboard (`concord serve`, loopback only). Read-only except a human review decision, stored as an audit event. `views` builds every screen's data from a stored run. | store, audit, eval |
 | `web/` | Next.js dashboard: run overview, exception queue, match explorer, audit timeline. | api |
 
 ## Data flow and contracts
@@ -86,6 +117,22 @@ Concord ingests three sources, matches them with a deterministic pipeline, hands
 | `pipeline` | `run_matcher`: runs S1, S2, S3 to a fixed point, gates every proposal, returns a `MatchResult` |
 
 `concord.store.SqliteStore` keeps results; `concord match <dir> [--db] [--json] [--stages]` runs the pipeline from the command line.
+
+## Dashboard (`concord.api`, `web/`)
+
+`concord serve --db <store>` starts the API on 127.0.0.1; `web/` is a Next.js app that renders on the server and calls the API from there, so the browser never talks to the API and the API never needs to be reachable from outside the machine (ADR-025).
+
+| Screen | API | What it shows |
+|---|---|---|
+| Runs | `GET /runs` | recorded runs, newest first |
+| Overview | `GET /runs/{id}` | match rate, precision against ground truth (synthetic runs), ₹ reconciled and ₹ in exceptions, throughput, the stage funnel per loop, the agent's work and any failed model calls |
+| Exception queue | `GET /runs/{id}/exceptions`, `POST …/exceptions/{xid}/review` | exceptions by ₹ at risk, each with its diagnosis, proposed resolution and latest review; accept or reject appends a `review_decision` event |
+| Match explorer | `GET /runs/{id}/records?q=`, `GET /runs/{id}/records/{kind}/{rid}` | find any record by id, receipt, UTR or narration; its match, rule, evidence and arithmetic, or its exception |
+| Audit timeline | `GET /runs/{id}/audit`, `GET /runs/{id}/verify` | the hash-chained events, paged, with each payload; "verify chain" runs the same check as `concord verify` |
+
+Every amount the API returns is paise as an integer and every rate is basis points as an integer; a test walks every response and fails on any float. A run's inputs are read back from the store's blobs, so the explorer works without the dataset directory. The store's `run_extras` table keeps what the dashboard needs that isn't part of a run's result or log: when it was recorded, how long matching took, and the dataset's ground truth when there is one.
+
+`scripts/demo.sh` runs the whole thing from a clean clone: install, generate a realistic and a hard month, record both (the hard one with the model server down), replay every run, build the dashboard and serve it.
 
 ## Swappable parts
 

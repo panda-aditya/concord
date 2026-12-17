@@ -8,6 +8,11 @@ The audit log lives in the same file (`audit_events`). Triggers refuse UPDATE an
 and each run's events form a hash chain (`concord.audit`), so an edit made by going around the
 triggers is still detected. A run's input files are kept as content-addressed blobs, so replay
 needs nothing but this file.
+
+`run_extras` holds what the dashboard shows but a run's result and log don't: when it was
+recorded, how long it took on the machine that recorded it, and the dataset's ground truth (a
+blob) when there is one, for precision. None of it is part of the result or the hash chain, since
+none of it is deterministic or known to the matcher.
 """
 
 import hashlib
@@ -15,6 +20,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -22,7 +28,7 @@ from typing import Protocol
 from concord.match.pipeline import MatchResult
 from concord.models import Actor, AuditEvent
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -93,12 +99,28 @@ CREATE TABLE IF NOT EXISTS blobs (
 );
 """
 
-_MIGRATIONS = {"1": _AUDIT_SCHEMA}
+_EXTRAS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS run_extras (
+    run_id TEXT PRIMARY KEY,
+    recorded_at TEXT NOT NULL,
+    elapsed_ms INTEGER CHECK (elapsed_ms IS NULL OR elapsed_ms >= 0),
+    truth_sha256 TEXT REFERENCES blobs(sha256)
+) STRICT;
+"""
+
+_MIGRATIONS = {"1": _AUDIT_SCHEMA, "2": _EXTRAS_SCHEMA}
 """Schema version, exactly as stored -> the script that upgrades a store from it to the next
 version."""
 
 GENESIS = "0" * 64
 """What a run's first audit event follows (the same value as in the trigger above)."""
+
+
+@dataclass(frozen=True)
+class RunExtras:
+    recorded_at: datetime
+    elapsed_ms: int | None
+    truth_sha256: str | None
 
 
 class ResultsStore(Protocol):
@@ -125,7 +147,7 @@ class SqliteStore:
                 # A new file: create the schema. executescript manages its own transaction;
                 # the statements are idempotent. An existing store at the current version is
                 # only read here, so opening one never waits on another process's write.
-                db.executescript(_SCHEMA + _AUDIT_SCHEMA)
+                db.executescript(_SCHEMA + _AUDIT_SCHEMA + _EXTRAS_SCHEMA)
                 db.execute(
                     "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
                     (str(SCHEMA_VERSION),),
@@ -376,6 +398,40 @@ class SqliteStore:
         if hashlib.sha256(content).hexdigest() != digest:
             raise ValueError(f"blob {digest[:12]} doesn't match its hash")
         return content
+
+    def save_extras(
+        self,
+        run_id: str,
+        recorded_at: datetime,
+        elapsed_ms: int | None = None,
+        truth_json: str | None = None,
+    ) -> None:
+        """Keep a run's side data. The first recording wins; saving again changes nothing."""
+        if elapsed_ms is not None and elapsed_ms < 0:
+            raise ValueError("elapsed_ms must not be negative")
+        truth = None if truth_json is None else self.put_blob(truth_json.encode("utf-8"))
+        with self._connect(write=True) as db:
+            if db.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone() is None:
+                raise KeyError(run_id)
+            db.execute(
+                "INSERT OR IGNORE INTO run_extras VALUES (?, ?, ?, ?)",
+                (run_id, recorded_at.isoformat(), elapsed_ms, truth),
+            )
+
+    def extras(self, run_id: str) -> RunExtras | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT recorded_at, elapsed_ms, truth_sha256 FROM run_extras WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        recorded_at, elapsed_ms, truth = row
+        return RunExtras(
+            recorded_at=datetime.fromisoformat(str(recorded_at)),
+            elapsed_ms=None if elapsed_ms is None else int(elapsed_ms),
+            truth_sha256=None if truth is None else str(truth),
+        )
 
     def result_json(self, run_id: str) -> str:
         """A run's result exactly as stored (for byte comparison)."""

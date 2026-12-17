@@ -191,7 +191,9 @@ def test_a_version_1_store_is_upgraded(tmp_path: Path) -> None:
     assert store.put_blob(b"abc") == store.put_blob(b"abc")
     with sqlite3.connect(path) as db:
         (version,) = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-    assert version == "2"
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert version == "3"
+    assert {"audit_events", "blobs", "run_extras"} <= tables
 
 
 def test_a_schema_version_in_another_form_is_refused_not_looped_on(tmp_path: Path) -> None:
