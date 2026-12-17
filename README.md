@@ -4,7 +4,7 @@ An AI finance controller that closes the payment-reconciliation loop for an Indi
 
 > Deterministic matching does the 90% that's arithmetic. A bounded AI agent handles the messy 10%, and it can't make up a match, because every proposal has to pass the books.
 
-Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status: Phase 4 (eval harness: metrics, ablation and report on held-out seeds).**
+Built for the Razorpay AI Buildathon, Track 04 (AI Finance Controller). **Status: Phase 7 (Razorpay test-mode run): built and tested offline; the live run needs test keys.**
 
 ## What it does
 
@@ -58,6 +58,13 @@ uv run concord verify <run_id> --db data/concord.db   # check the audit hash cha
 uv run concord eval --seeds 100-104 --n 2000   # full report in reports/<id>/report.md
 uv run concord eval-baseline                  # the CI regression gate
 uv run uvicorn concord.api.app:app --reload   # http://localhost:8000/health
+
+# Razorpay test mode (needs rzp_test_ keys in .env; see .env.example and ADR-024)
+uv run concord razorpay seed --orders 6           # test orders; prints the run directory
+uv run concord razorpay checkout <run dir>        # pay them on http://127.0.0.1:8765 (test methods)
+uv run concord razorpay capture <run dir>         # capture, then issue the planned refunds
+uv run concord razorpay pull <run dir>            # wait for the settlement, fetch its recon rows
+uv run concord razorpay build <run dir>           # ledger, bank, truth; run the pipeline; report.md
 
 cd web
 npm ci

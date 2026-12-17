@@ -882,26 +882,9 @@ class _Generator:
 
     # -- assembly -------------------------------------------------------------------------------
 
-    @staticmethod
-    def txn_ref(d: _Draft) -> RecordRef:
-        return RecordRef(kind=RecordKind.RAZORPAY_TXN, id=d.entity_id)
-
-    def exception(
-        self,
-        loop: Loop,
-        category: ExceptionCategory,
-        records: tuple[RecordRef, ...],
-        at_risk: int,
-        note: str,
-    ) -> None:
-        self.exceptions.append((loop, category, records, at_risk, note))
-
-    def run(self) -> SynthDataset:
-        self.orders()
-        self.stray_adjustments()
-        txns, settlements = self.settle()
-        bank = self.bank_items(settlements)
-
+    def bank_truth(self, bank: list[_BankItem]) -> list[TruthDuplicate]:
+        """Ground truth for the statement: Loop B matches, orphan credits, short credits, and
+        the duplicated lines (returned)."""
         duplicates: list[TruthDuplicate] = []
         for index, item in enumerate(bank):
             line_ref = RecordRef(kind=RecordKind.BANK_CREDIT, id=bank_line_id(index + 1))
@@ -942,6 +925,28 @@ class _Generator:
                     )
                 else:
                     self.matches_b.append((*refs, line_ref))
+        return duplicates
+
+    @staticmethod
+    def txn_ref(d: _Draft) -> RecordRef:
+        return RecordRef(kind=RecordKind.RAZORPAY_TXN, id=d.entity_id)
+
+    def exception(
+        self,
+        loop: Loop,
+        category: ExceptionCategory,
+        records: tuple[RecordRef, ...],
+        at_risk: int,
+        note: str,
+    ) -> None:
+        self.exceptions.append((loop, category, records, at_risk, note))
+
+    def run(self) -> SynthDataset:
+        self.orders()
+        self.stray_adjustments()
+        txns, settlements = self.settle()
+        bank = self.bank_items(settlements)
+        duplicates = self.bank_truth(bank)
 
         ledger_rows = sorted(self.ledger, key=lambda e: e.id)
         ledger_rows = self.with_duplicates(ledger_rows, "duplicates_ledger", duplicates)
@@ -1013,3 +1018,31 @@ class _Generator:
 def generate(config: SynthConfig, seed: int) -> SynthDataset:
     """Generate a dataset. Deterministic in `(config, seed)`."""
     return _Generator(config, seed).run()
+
+
+@dataclass(frozen=True)
+class SynthBank:
+    """A bank statement synthesised for given settlements, with its Loop B ground truth."""
+
+    lines: list[BankLine]
+    matches: tuple[tuple[RecordRef, ...], ...]
+    exceptions: tuple[tuple[Loop, ExceptionCategory, tuple[RecordRef, ...], int, str], ...]
+    duplicates: tuple[TruthDuplicate, ...]
+
+
+def bank_for_settlements(
+    settlements: list[Settlement], config: SynthConfig, seed: int
+) -> SynthBank:
+    """A statement for settlements that already exist (e.g. real test-mode ones, whose payout
+    Razorpay stubs), drawn with `config`'s bank noise. Unprocessed settlements (no UTR) are
+    left out: they have no payout yet. There is no snapshot day; every payout is on it."""
+    gen = _Generator(config, seed)
+    gen.as_of = None
+    bank = gen.bank_items([s for s in settlements if s.utr is not None])
+    duplicates = gen.bank_truth(bank)
+    return SynthBank(
+        lines=[item.line for item in bank],
+        matches=tuple(gen.matches_b),
+        exceptions=tuple(gen.exceptions),
+        duplicates=tuple(duplicates),
+    )

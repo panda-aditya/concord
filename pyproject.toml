@@ -46,6 +46,7 @@ allowed-confusables = ["–", "×"]
 [tool.ruff.lint.per-file-ignores]
 "scripts/*" = ["T20"]
 "concord/cli.py" = ["T20"]
+"concord/razorpay/cli.py" = ["T20"]
 
 [tool.pyright]
 include = ["concord", "tests", "scripts"]

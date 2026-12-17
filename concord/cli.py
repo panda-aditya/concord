@@ -29,6 +29,7 @@ from concord.llm import (
 from concord.llm.testing import DownProvider
 from concord.match import ALL_STAGES, MatchConfig, inputs_from_texts, run_matcher
 from concord.models import Stage
+from concord.razorpay.cli import configure as configure_razorpay
 from concord.store import SqliteStore
 from concord.synth import (
     DATASET_FILES,
@@ -404,6 +405,10 @@ def build_parser() -> argparse.ArgumentParser:
     gate.add_argument("--file", type=Path, default=Path("eval/baseline.json"))
     gate.add_argument("--update", action="store_true", help="overwrite the baseline")
     gate.set_defaults(handler=_eval_baseline)
+
+    configure_razorpay(
+        sub.add_parser("razorpay", help="seed a Razorpay test-mode account and smoke-run it")
+    )
     return parser
 
 

@@ -1,6 +1,6 @@
 # Domain primer
 
-What Concord reconciles, the Razorpay facts it depends on, and the identities the matcher enforces. Anything marked **(to verify)** must be confirmed against real test-mode data in Phase 7 before we rely on it in a claim.
+What Concord reconciles, the Razorpay facts it depends on, and the identities the matcher enforces. Anything marked **(to verify)** must be confirmed against real test-mode data in Phase 7 before we rely on it in a claim. The smoke run's report (`concord razorpay build`, ADR-024) checks the fee and tax formula, the net identities and, where the settlement fetch answers, the settlement invariant.
 
 ## Money flow
 
