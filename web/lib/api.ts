@@ -2,11 +2,11 @@
 const API = (process.env.CONCORD_API ?? "http://127.0.0.1:8000").replace(/\/$/, "");
 
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -28,7 +28,21 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(503, `The Concord API isn't reachable at ${API}. Start it with \`concord serve --db <store>\`.`);
   }
   if (!res.ok) throw new ApiError(res.status, await detail(res));
-  return (await res.json()) as T;
+  return exact<T>(await res.text());
+}
+
+/**
+ * Parse a response, refusing any number a JavaScript number can't hold exactly. The API sends
+ * paise and basis points as integers only; one past 2^53 (₹90 trillion) would be rounded
+ * silently by JSON.parse, so it fails loudly here instead.
+ */
+export function exact<T>(text: string): T {
+  return JSON.parse(text, (_key, value: unknown) => {
+    if (typeof value === "number" && !Number.isSafeInteger(value)) {
+      throw new ApiError(502, `The API sent ${value}, which can't be shown exactly; no amount was rounded.`);
+    }
+    return value;
+  }) as T;
 }
 
 export function runPath(runId: string, rest = ""): string {

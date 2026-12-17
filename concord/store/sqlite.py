@@ -134,12 +134,32 @@ class ResultsStore(Protocol):
 
 
 class SqliteStore:
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, *, read_only: bool = False) -> None:
+        """Open (creating or upgrading if needed) the store at `path`.
+
+        With `read_only`, the file is opened in SQLite's read-only mode and never created,
+        upgraded or written: an older store is read as it is (a version-2 store simply has no
+        run extras), and anything that isn't a Concord store is refused.
+        """
         self.path = str(path)
+        self.read_only = read_only
         if self.path in ("", ":memory:") or self.path.startswith("file:"):
             # Each operation opens its own connection, so an in-memory database would vanish
             # between calls.
             raise ValueError("SqliteStore needs a file path")
+        if read_only:
+            self._uri = Path(self.path).resolve().as_uri() + "?mode=ro"
+            db = self._open()
+            try:
+                row = self._schema_version(db)
+            finally:
+                db.close()
+            if row is None or row[0] not in {*_MIGRATIONS, str(SCHEMA_VERSION)}:
+                found = "no schema version" if row is None else f"schema version {row[0]}"
+                raise ValueError(f"{self.path}: not a Concord results store ({found})")
+            self.schema_version = int(row[0])
+            return
+        self.schema_version = SCHEMA_VERSION
         db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         try:
             row = self._schema_version(db)
@@ -177,9 +197,16 @@ class SqliteStore:
         except sqlite3.OperationalError:  # no meta table yet
             return None
 
+    def _open(self) -> sqlite3.Connection:
+        if self.read_only:
+            return sqlite3.connect(self._uri, uri=True, timeout=30, isolation_level=None)
+        return sqlite3.connect(self.path, timeout=30, isolation_level=None)
+
     @contextmanager
     def _connect(self, *, write: bool = False) -> Generator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        if write and self.read_only:
+            raise PermissionError(f"{self.path} is open read-only")
+        db = self._open()
         try:
             db.execute("PRAGMA foreign_keys = ON")
             if not write:
@@ -365,6 +392,8 @@ class SqliteStore:
     def events(self, run_id: str) -> list[AuditEvent]:
         """A run's audit events, in order. Payloads are read back exactly as stored. Raises
         `CorruptEventError` naming the first row that isn't a well-formed event."""
+        if self.schema_version < 2:  # a read-only version-1 store has no audit log
+            return []
         with self._connect() as db:
             return self._events(db, run_id)
 
@@ -378,6 +407,8 @@ class SqliteStore:
         return [_event(run_id, r) for r in rows]
 
     def audited_runs(self) -> list[str]:
+        if self.schema_version < 2:  # a read-only version-1 store has no audit log
+            return []
         with self._connect() as db:
             rows = db.execute("SELECT DISTINCT run_id FROM audit_events ORDER BY run_id").fetchall()
         return [str(r[0]) for r in rows]
@@ -409,16 +440,25 @@ class SqliteStore:
         """Keep a run's side data. The first recording wins; saving again changes nothing."""
         if elapsed_ms is not None and elapsed_ms < 0:
             raise ValueError("elapsed_ms must not be negative")
-        truth = None if truth_json is None else self.put_blob(truth_json.encode("utf-8"))
         with self._connect(write=True) as db:
             if db.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone() is None:
                 raise KeyError(run_id)
+            seen = "SELECT 1 FROM run_extras WHERE run_id = ?"
+            if db.execute(seen, (run_id,)).fetchone() is not None:
+                return  # the first recording wins, and nothing of this one is kept
+            truth = None
+            if truth_json is not None:
+                content = truth_json.encode("utf-8")
+                truth = hashlib.sha256(content).hexdigest()
+                db.execute("INSERT OR IGNORE INTO blobs VALUES (?, ?)", (truth, content))
             db.execute(
-                "INSERT OR IGNORE INTO run_extras VALUES (?, ?, ?, ?)",
+                "INSERT INTO run_extras VALUES (?, ?, ?, ?)",
                 (run_id, recorded_at.isoformat(), elapsed_ms, truth),
             )
 
     def extras(self, run_id: str) -> RunExtras | None:
+        if self.schema_version < 3:  # a read-only older store has no extras table
+            return None
         with self._connect() as db:
             row = db.execute(
                 "SELECT recorded_at, elapsed_ms, truth_sha256 FROM run_extras WHERE run_id = ?",
@@ -440,6 +480,31 @@ class SqliteStore:
         if row is None:
             raise KeyError(run_id)
         return str(row[0])
+
+    def run_fingerprint(self, run_id: str) -> str:
+        """A hash of everything a run is read back from: its label, its stored result, the
+        first event of its log (which names its inputs) and its extras. It changes whenever
+        any of them does, so a reader can cache what it built from them. Raises KeyError for
+        an unknown run."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT label, result_json FROM runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(run_id)
+            parts = [str(row[0]), hashlib.sha256(str(row[1]).encode("utf-8")).hexdigest()]
+            if self.schema_version >= 2:
+                first = db.execute(
+                    "SELECT hash FROM audit_events WHERE run_id = ? AND seq = 0", (run_id,)
+                ).fetchone()
+                parts.append("" if first is None else str(first[0]))
+            if self.schema_version >= 3:
+                extras = db.execute(
+                    "SELECT recorded_at, elapsed_ms, truth_sha256 FROM run_extras WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                parts.append("" if extras is None else repr(tuple(extras)))
+        return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
 
 
 class CorruptEventError(ValueError):

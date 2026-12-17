@@ -59,9 +59,9 @@ def create_app(db: Path | str) -> FastAPI:
         except views.NotFoundError as exc:
             raise HTTPException(404, str(exc)) from None
 
-    def store() -> SqliteStore:
+    def store(*, write: bool = False) -> SqliteStore:
         try:
-            return views.open_store(store_path)
+            return views.open_store(store_path, write=write)
         except views.NotFoundError as exc:
             raise HTTPException(404, str(exc)) from None
 
@@ -89,7 +89,7 @@ def create_app(db: Path | str) -> FastAPI:
     @app.post("/runs/{run_id}/exceptions/{exception_id}/review")
     def review(run_id: RunId, exception_id: str, body: ReviewRequest) -> ReviewResponse:
         run(run_id)
-        s = store()
+        s = store(write=True)
         try:
             record_review(s, run_id, exception_id, body.decision, body.reviewer, body.note)
         except KeyError as exc:
@@ -107,8 +107,14 @@ def create_app(db: Path | str) -> FastAPI:
     ) -> list[views.RecordView]:
         return views.search_records(run(run_id), q, limit)
 
-    @app.get("/runs/{run_id}/records/{kind}/{record_id}")
-    def record(run_id: RunId, kind: RecordKind, record_id: str) -> views.RecordDetail:
+    @app.get("/runs/{run_id}/record")
+    def record(
+        run_id: RunId,
+        kind: RecordKind,
+        record_id: Annotated[str, Query(alias="id", min_length=1, max_length=200)],
+    ) -> views.RecordDetail:
+        """One record. Its id is a query parameter, not a path segment: ledger ids can hold
+        slashes (INV/2026/17) or be `..`, which a path would split or normalise away."""
         try:
             return views.record_detail(run(run_id), store(), kind, record_id)
         except views.NotFoundError as exc:
@@ -127,9 +133,12 @@ def create_app(db: Path | str) -> FastAPI:
 
     @app.get("/runs/{run_id}/verify")
     def verify(run_id: RunId) -> VerifyResponse:
-        """Check the run's hash chain and log; reads only."""
-        run(run_id)
-        report = verify_run(store(), run_id)
+        """Check the run's hash chain and log; reads only. A run whose log or stored result is
+        damaged is reported here (ok false), not refused: that's what this is for."""
+        s = store()
+        if run_id not in dict(s.list_runs()) and run_id not in s.audited_runs():
+            raise HTTPException(404, f"no run {run_id}")
+        report = verify_run(s, run_id)
         return VerifyResponse(
             run_id=report.run_id, ok=report.ok, events=report.events, problems=report.problems
         )

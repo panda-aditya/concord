@@ -54,7 +54,7 @@ async function Detail({ runId, kind, id }: { runId: string; kind: string; id: st
   if (!KINDS.includes(kind)) return <Notice title="Unknown record kind">Pick a record from the list.</Notice>;
   let d: RecordDetail;
   try {
-    d = await api<RecordDetail>(runPath(runId, `/records/${kind}/${encodeURIComponent(id)}`));
+    d = await api<RecordDetail>(runPath(runId, `/record?kind=${kind}&id=${encodeURIComponent(id)}`));
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       return <Notice title="No such record">{error.message}</Notice>;

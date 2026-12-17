@@ -79,7 +79,7 @@ uv run concord serve --db data/concord.db    # the dashboard API on http://127.0
 
 cd web
 npm ci
-npm run dev                                   # the dashboard on http://localhost:3000
+npm run dev                                   # the dashboard on http://127.0.0.1:3000 (this machine only)
 ```
 
 ## Docs

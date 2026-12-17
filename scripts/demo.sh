@@ -21,6 +21,13 @@ SERVE=1
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 need() { command -v "$1" >/dev/null 2>&1 || { echo "demo: $1 is required ($2)" >&2; exit 1; }; }
+fail() { echo "demo: $*" >&2; exit 1; }
+# Exit 0 if something on this machine answers on 127.0.0.1:<port>.
+listening() {
+  uv run python -c "import socket, sys
+s = socket.socket(); s.settimeout(0.5)
+sys.exit(0 if s.connect_ex(('127.0.0.1', int(sys.argv[1]))) == 0 else 1)" "$1"
+}
 need uv "https://docs.astral.sh/uv/"
 need npm "https://nodejs.org/"
 
@@ -46,7 +53,12 @@ step "Reconcile the hard month with the model server down (the run still complet
 uv run concord match "$OUT/hard" --db "$DB" --llm-down
 
 step "Verify every run's hash chain and replay it byte for byte"
-for run in $(uv run python -c "from concord.store import SqliteStore; import sys; print(' '.join(r for r, _ in SqliteStore(sys.argv[1]).list_runs()))" "$DB"); do
+# A checked assignment: if listing the runs fails, the script stops here (a failure inside a
+# `for` list would be ignored and the demo would go on having replayed nothing).
+runs="$(uv run python -c "from concord.store import SqliteStore; import sys; print(' '.join(r for r, _ in SqliteStore(sys.argv[1]).list_runs()))" "$DB" | tr -d '\r')"
+read -r -a run_ids <<< "$runs"
+(( ${#run_ids[@]} == 2 )) || fail "expected the 2 runs just recorded in $DB, found ${#run_ids[@]}"
+for run in "${run_ids[@]}"; do
   uv run concord replay "$run" --db "$DB"
 done
 
@@ -64,12 +76,38 @@ if [[ "$SERVE" == "0" ]]; then
 fi
 
 step "Serve the API (127.0.0.1:$API_PORT) and the dashboard (127.0.0.1:$WEB_PORT)"
+# Refuse ports that are taken: another API there would serve (and take reviews into) a
+# different store while this script reported success.
+for port in "$API_PORT" "$WEB_PORT"; do
+  if listening "$port"; then
+    fail "something is already listening on 127.0.0.1:$port; stop it or set API_PORT / WEB_PORT"
+  fi
+done
 pids=()
 cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; }
 trap cleanup EXIT INT TERM
+# Wait until our own process (still running) answers on its port.
+await() {
+  local pid="$1" port="$2" name="$3"
+  for _ in $(seq 1 120); do
+    kill -0 "$pid" 2>/dev/null || fail "the $name exited before it was ready"
+    listening "$port" && return 0
+    sleep 0.5
+  done
+  fail "the $name didn't start listening on 127.0.0.1:$port"
+}
 uv run concord serve --db "$DB" --port "$API_PORT" &
 pids+=($!)
-CONCORD_API="http://127.0.0.1:$API_PORT" npm --prefix "$ROOT/web" run start -- -H 127.0.0.1 -p "$WEB_PORT" >/dev/null &
+await "${pids[0]}" "$API_PORT" "API"
+CONCORD_API="http://127.0.0.1:$API_PORT" node "$ROOT/web/node_modules/next/dist/bin/next" start "$ROOT/web" \
+  -H 127.0.0.1 -p "$WEB_PORT" >/dev/null &
 pids+=($!)
+await "${pids[1]}" "$WEB_PORT" "dashboard"
 echo "Dashboard: http://127.0.0.1:$WEB_PORT  (Ctrl+C to stop)"
-wait
+# If either server stops, stop the other too (the EXIT trap) rather than serve half a demo.
+set +e
+wait -n "${pids[@]}"
+status=$?
+set -e
+echo "demo: a server stopped (exit $status); stopping the other" >&2
+exit "$status"

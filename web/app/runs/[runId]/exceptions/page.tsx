@@ -4,7 +4,7 @@ import { MatchCard } from "@/components/match-card";
 import { ReviewForm } from "@/components/review-form";
 import { Badge, Card, Loading, Mono, Notice, TextLink } from "@/components/ui";
 import { api, runPath } from "@/lib/api";
-import { count, KIND_LABEL, label, rupees, when } from "@/lib/format";
+import { count, KIND_LABEL, label, rupees, total, when } from "@/lib/format";
 import type { ExceptionView } from "@/lib/types";
 
 function statusTone(status: string) {
@@ -84,7 +84,7 @@ async function Queue({ params }: { params: Promise<{ runId: string }> }) {
   if (queue.length === 0) {
     return <Notice title="Nothing to review">Every record in this run was reconciled automatically.</Notice>;
   }
-  const atRisk = queue.reduce((sum, x) => sum + x.amount_at_risk, 0);
+  const atRisk = total(queue.map((x) => x.amount_at_risk));
   const reviewed = queue.filter((x) => x.review).length;
   return (
     <div className="space-y-4">

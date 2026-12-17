@@ -5,6 +5,7 @@ the screen is a float. A run's result and inputs never change once recorded, so 
 cached; review decisions are appended to the audit log, so they are read fresh every time.
 """
 
+import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,6 +18,7 @@ from concord.audit import INPUT_FILES
 from concord.eval.metrics import CoverageError, evaluate
 from concord.eval.score import bps
 from concord.match import ReconInputs, inputs_from_texts
+from concord.match.gate import journal_effect, signed_gross
 from concord.match.pipeline import MatchResult
 from concord.models import (
     AuditEvent,
@@ -144,7 +146,9 @@ class Arithmetic(_View):
     difference: int
     """First line minus the second: what the match leaves unexplained before journal entries."""
     journal_total: int
+    """The journal entries' signed effect on the loop's control account (`journal_effect`)."""
     unexplained: int
+    """`difference - journal_total`: zero when the entries account for the difference."""
     """`difference` minus the proposed journal entries; the gate requires it to be 0."""
 
 
@@ -231,22 +235,32 @@ class NotFoundError(LookupError):
     pass
 
 
-def open_store(db: Path) -> SqliteStore:
-    """The store at `db`, which must already exist: the dashboard never creates one."""
+def open_store(db: Path, *, write: bool = False) -> SqliteStore:
+    """The store at `db`, which must already exist: the dashboard never creates one. Reads
+    open it read-only, so viewing a store never upgrades or changes it; only a review, which
+    appends an audit event, opens it for writing."""
     if not db.is_file():
         hint = "record a run with `concord match --db` first"
         raise NotFoundError(f"no results store at {db.as_posix()}; {hint}")
-    return SqliteStore(db)
+    try:
+        return SqliteStore(db, read_only=not write)
+    except (ValueError, sqlite3.DatabaseError) as exc:
+        raise NotFoundError(str(exc)) from None
 
 
 def load_run(db: Path, run_id: str) -> LoadedRun:
-    stamp = db.stat().st_mtime_ns if db.is_file() else 0
-    return _load_run(str(db.resolve()), run_id, stamp)
+    store = open_store(db)
+    try:
+        fingerprint = store.run_fingerprint(run_id)
+    except KeyError:
+        raise NotFoundError(f"no run {run_id}") from None
+    return _load_run(str(db.resolve()), run_id, fingerprint)
 
 
 @lru_cache(maxsize=8)
-def _load_run(db: str, run_id: str, _stamp: int) -> LoadedRun:
-    # `_stamp` only makes a store replaced on disk load afresh; a run itself never changes.
+def _load_run(db: str, run_id: str, _fingerprint: str) -> LoadedRun:
+    # `_fingerprint` covers everything read below, so a store replaced or edited on disk
+    # loads afresh while an unchanged run is built once.
     store = open_store(Path(db))
     labels = dict(store.list_runs())
     if run_id not in labels:
@@ -310,11 +324,6 @@ def list_runs(db: Path) -> list[RunSummary]:
     return out
 
 
-def _signed(txn: RazorpayTxn) -> int:
-    """A recon row's gross amount, negative when money left the merchant."""
-    return -txn.amount if txn.debit > 0 and txn.credit == 0 else txn.amount
-
-
 def record_view(run: LoadedRun, ref: RecordRef) -> RecordView:
     inputs = run.inputs
     details: dict[str, JsonValue]
@@ -330,7 +339,7 @@ def record_view(run: LoadedRun, ref: RecordRef) -> RecordView:
         }
     elif ref.kind is RecordKind.RAZORPAY_TXN:
         t: RazorpayTxn = inputs.txn_by_id[ref.id]
-        amount, when, label = _signed(t), t.created_at.isoformat(), t.type.value
+        amount, when, label = signed_gross(t), t.created_at.isoformat(), t.type.value
         details = {
             "type": t.type.value,
             "amount": t.amount,
@@ -392,7 +401,7 @@ def arithmetic(run: LoadedRun, proposal: MatchProposal) -> Arithmetic:
             inputs.ledger_by_id[m.id].amount_due for m in members if m.kind is RecordKind.LEDGER
         )
         txns = [inputs.txn_by_id[m.id] for m in members if m.kind is RecordKind.RAZORPAY_TXN]
-        right = sum(_signed(t) for t in txns)
+        right = sum(signed_gross(t) for t in txns)
         lines = (
             ArithmeticLine(label="Ledger amount due", amount=left),
             ArithmeticLine(label="Razorpay gross (payments less refunds)", amount=right),
@@ -410,13 +419,15 @@ def arithmetic(run: LoadedRun, proposal: MatchProposal) -> Arithmetic:
             ArithmeticLine(label="Settlements (net)", amount=left),
             ArithmeticLine(label="Bank credits", amount=right),
         )
-    journal = sum(j.amount for j in proposal.journal_entries)
+    # The same signed effect the gate checks: crediting the control account covers a
+    # shortfall, debiting it covers an excess, and an entry that doesn't move it covers nothing.
+    effect, _ = journal_effect(proposal)
     difference = left - right
     return Arithmetic(
         lines=lines,
         difference=difference,
-        journal_total=journal,
-        unexplained=abs(difference) - journal,
+        journal_total=effect,
+        unexplained=difference - effect,
     )
 
 
@@ -589,6 +600,10 @@ def overview(run: LoadedRun, store: SqliteStore) -> RunOverview:
     )
 
 
+_SEARCHED = ("utr", "receipt", "narration", "order_id", "payment_id")
+"""Detail fields searched besides the id and label (a payment's own receipt among them)."""
+
+
 def search_records(run: LoadedRun, query: str, limit: int) -> list[RecordView]:
     """Records whose id, receipt, UTR or narration contains `query` (case ignored). An empty
     query lists the records in exceptions first, then the rest."""
@@ -602,7 +617,11 @@ def search_records(run: LoadedRun, query: str, limit: int) -> list[RecordView]:
     for ref in refs:
         view = record_view(run, ref)
         haystack = [ref.id, view.label]
-        haystack += [v for k, v in view.details.items() if isinstance(v, str) and "utr" in k]
+        haystack += [
+            v
+            for k, v in view.details.items()
+            if isinstance(v, str) and any(word in k for word in _SEARCHED)
+        ]
         if any(q in h.lower() for h in haystack):
             out.append(view)
             if len(out) >= limit:

@@ -127,10 +127,10 @@ flowchart TB
 | Runs | `GET /runs` | recorded runs, newest first |
 | Overview | `GET /runs/{id}` | match rate, precision against ground truth (synthetic runs), ₹ reconciled and ₹ in exceptions, throughput, the stage funnel per loop, the agent's work and any failed model calls |
 | Exception queue | `GET /runs/{id}/exceptions`, `POST …/exceptions/{xid}/review` | exceptions by ₹ at risk, each with its diagnosis, proposed resolution and latest review; accept or reject appends a `review_decision` event |
-| Match explorer | `GET /runs/{id}/records?q=`, `GET /runs/{id}/records/{kind}/{rid}` | find any record by id, receipt, UTR or narration; its match, rule, evidence and arithmetic, or its exception |
+| Match explorer | `GET /runs/{id}/records?q=`, `GET /runs/{id}/record?kind=&id=` | find any record by id, receipt, UTR or narration; its match, rule, evidence and arithmetic, or its exception |
 | Audit timeline | `GET /runs/{id}/audit`, `GET /runs/{id}/verify` | the hash-chained events, paged, with each payload; "verify chain" runs the same check as `concord verify` |
 
-Every amount the API returns is paise as an integer and every rate is basis points as an integer; a test walks every response and fails on any float. A run's inputs are read back from the store's blobs, so the explorer works without the dataset directory. The store's `run_extras` table keeps what the dashboard needs that isn't part of a run's result or log: when it was recorded, how long matching took, and the dataset's ground truth when there is one.
+Every amount the API returns is paise as an integer and every rate is basis points as an integer; a test walks every response and fails on any float, and the web refuses any number it couldn't hold exactly. Reads open the store read-only; only a review writes. A run's inputs are read back from the store's blobs, so the explorer works without the dataset directory. The store's `run_extras` table keeps what the dashboard needs that isn't part of a run's result or log: when it was recorded, how long matching took, and the dataset's ground truth when there is one.
 
 `scripts/demo.sh` runs the whole thing from a clean clone: install, generate a realistic and a hard month, record both (the hard one with the model server down), replay every run, build the dashboard and serve it.
 

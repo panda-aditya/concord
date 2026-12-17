@@ -174,6 +174,10 @@ def _match(args: argparse.Namespace) -> int:
             + ("" if agent_run.available else " (agent unavailable)")
         )
 
+    # Matching time only (the matcher, then the agent if asked): reading the inputs before
+    # and printing or scoring after don't count, so a slow terminal can't lower throughput.
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
+
     print(f"run {result.run_id}")
     for step in result.funnel:
         print(
@@ -189,7 +193,6 @@ def _match(args: argparse.Namespace) -> int:
     for name in sorted(categories):
         print(f"    {name}: {categories[name]}")
 
-    elapsed_ms = int((time.perf_counter() - started) * 1000)
     truth_path = directory / "truth.json"
     truth_json: str | None = None
     if truth_path.is_file():

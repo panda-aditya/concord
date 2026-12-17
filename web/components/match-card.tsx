@@ -58,9 +58,9 @@ export function MatchCard({ match, runId, focus }: { match: MatchView; runId: st
               <td className="py-1 text-muted">Difference ({a.lines[0]?.label.toLowerCase()} − {a.lines[1]?.label.toLowerCase()})</td>
               <td className="py-1 text-right tabular-nums">{rupees(a.difference)}</td>
             </tr>
-            {a.journal_total > 0 && (
+            {a.journal_total !== 0 && (
               <tr>
-                <td className="py-1 text-muted">Covered by proposed journal entries</td>
+                <td className="py-1 text-muted">Covered by proposed journal entries (effect on the control account)</td>
                 <td className="py-1 text-right tabular-nums">{rupees(a.journal_total)}</td>
               </tr>
             )}

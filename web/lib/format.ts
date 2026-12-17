@@ -3,12 +3,23 @@
 
 const grouping = new Intl.NumberFormat("en-IN");
 
-export function rupees(paise: number): string {
-  const sign = paise < 0 ? "−" : "";
-  const abs = Math.abs(paise);
-  const rest = abs % 100;
-  const whole = (abs - rest) / 100;
-  return `${sign}₹${grouping.format(whole)}.${String(rest).padStart(2, "0")}`;
+// BigInt(…) rather than literals such as 0n: the build targets ES2017.
+const ZERO = BigInt(0);
+const HUNDRED = BigInt(100);
+
+export function rupees(paise: number | bigint): string {
+  // BigInt throughout, so a total past 2^53 paise is still exact to the paisa.
+  const value = BigInt(paise);
+  const sign = value < ZERO ? "−" : "";
+  const abs = value < ZERO ? -value : value;
+  return `${sign}₹${grouping.format(abs / HUNDRED)}.${String(abs % HUNDRED).padStart(2, "0")}`;
+}
+
+/** Sum paise exactly, however large the total. */
+export function total(amounts: Iterable<number>): bigint {
+  let sum = ZERO;
+  for (const amount of amounts) sum += BigInt(amount);
+  return sum;
 }
 
 export function percent(bps: number): string {
