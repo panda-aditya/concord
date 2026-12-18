@@ -434,3 +434,20 @@ A review of the first version found twelve problems, all fixed with a test that 
 - **Optimising the first stage before the scale run.** At 100k records its near-miss receipt check grows faster than the data (below). The fix is an index over near-miss keys; it is a matcher change late in the project, and the run at the plan's sizes still finishes in minutes, so it is reported, not fixed.
 
 **Consequences.** Throughput depends on the machine and varies between runs by 10–25%; the numbers carry the CPU they were measured on and should be read as rough. The first stage's near-miss check is the scaling limit: see `docs/results/scale.md`.
+
+## ADR-027: The dashboard's look: one accent for "needs a person", a light and a dark theme
+
+**Context.** The Phase 8 screens worked but read as a default admin template. The submission video and the README show them, and a reviewer should see at a glance what a run reconciled and what it left for a person.
+
+**Decision.**
+- **One accent colour with one meaning.** Orange marks what needs a person: money at risk, records left for review, the review queue's count. Matched work is a neutral warm grey, and status colours (good, warning, bad) stay reserved for states. The funnel and the money bar follow the same rule, and every bar keeps its name and value beside it, so nothing rests on colour alone.
+- **Dark by default, light on request.** The theme follows the system setting until someone picks one with the toggle; the choice is kept in `localStorage` (`concord.theme`). An inline script in `<head>` sets `data-theme` before first paint, as the Next.js guide on preventing a flash before hydration describes, so the root layout reads no cookie and the pages stay prerendered. The toggle's icon is chosen by CSS from `data-theme`, so the server and the browser render the same HTML.
+- **Type and controls.** Instrument Sans for text and figures, Geist Mono in small capitals for labels, and pill buttons, after the owner's site.
+- **Streamlined screens.** The overview leads with the match rate and a "needs a person" panel that links to the queue; run details, accuracy and agent counts fold away. The review queue opens on what's still to review, filters by category and pages 20 at a time, so a decision drops out of view once it's made. The explorer list marks matched and exception records with a dot and a text label for screen readers.
+- **Tabs renamed** to Review queue and Audit log, the words a reviewer would use; the routes are unchanged.
+
+**Alternatives.**
+- **A cookie read on the server.** It would avoid the inline script but make every page request-bound.
+- **A component library (shadcn/ui).** The screens need a handful of controls; a few Tailwind utilities (`pill`, `field`, `eyebrow`) cover them without the dependency.
+
+**Consequences.** Light and dark each have their own values, checked by eye on every screen at desktop and phone widths. The README's screenshots and GIF predate this change and need re-recording.

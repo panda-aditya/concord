@@ -7,8 +7,7 @@ export function VerifyButton({ runId }: { runId: string }) {
   const [state, action, pending] = useActionState<VerifyState>(verifyChain.bind(null, runId), null);
   return (
     <form action={action} className="flex flex-wrap items-center gap-3">
-      <button type="submit" disabled={pending}
-        className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-surface disabled:opacity-50">
+      <button type="submit" disabled={pending} className="pill pill-solid">
         {pending ? "Verifying…" : "Verify chain"}
       </button>
       <span role="status" className="text-sm">
