@@ -30,7 +30,7 @@ from concord.match import (
     run_matcher,
 )
 from concord.models import Stage
-from concord.synth import GENERATOR_VERSION, generate, preset_config
+from concord.synth import GENERATOR_VERSION, SynthConfig, generate, preset_config
 from concord.synth.writer import dataset_texts
 
 ABLATION: tuple[tuple[str, tuple[Stage, ...]], ...] = (
@@ -104,14 +104,23 @@ def run_dataset(
     n: int,
     config: MatchConfig | None = None,
     agent: AgentSetup | None = None,
+    *,
+    synth: SynthConfig | None = None,
+    ablation: bool = True,
 ) -> DatasetRun:
     """Score one dataset. `config` sets thresholds; the stages are the ablation's to choose,
-    so a config that restricts them is refused rather than silently overridden."""
+    so a config that restricts them is refused rather than silently overridden.
+
+    `synth` replaces the preset's generator config (the noise sweep varies one knob of it);
+    its `n_orders` must be `n`. With `ablation=False` only the full run is matched, so the
+    ablation has a single step."""
     base = config or MatchConfig()
     if base.stages != ALL_STAGES:
         raise ValueError("run_dataset runs every ablation step itself; leave config.stages alone")
+    if synth is not None and synth.n_orders != n:
+        raise ValueError(f"synth.n_orders is {synth.n_orders}, not {n}")
     started = time.perf_counter_ns()
-    synth_config = preset_config(preset, n)
+    synth_config = synth if synth is not None else preset_config(preset, n)
     dataset = generate(synth_config, seed)
     generate_ms = _ms(started)
 
@@ -122,7 +131,7 @@ def run_dataset(
     agent_result: AgentMetrics | None = None
     run_id = ""
     agent_run_id: str | None = None
-    for name, stages in ABLATION:
+    for name, stages in ABLATION if ablation else ABLATION[-1:]:
         # Fresh inputs per step: they cache indexes on first use, and a step must not get
         # them for free from the one before.
         started = time.perf_counter_ns()
