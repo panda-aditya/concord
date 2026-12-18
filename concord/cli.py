@@ -435,7 +435,9 @@ def _charts(args: argparse.Namespace) -> int:
         )
         path = out / "chart-ablation.svg"
         path.write_text(
-            charts.ablation_svg(charts.ablation_rows(report), subtitle), encoding="utf-8"
+            charts.ablation_svg(charts.ablation_rows(report), subtitle),
+            encoding="utf-8",
+            newline="\n",
         )
         written.append(path)
     if args.sweep:
@@ -443,14 +445,14 @@ def _charts(args: argparse.Namespace) -> int:
             Path(args.sweep).read_text(encoding="utf-8")
         )
         path = out / "chart-noise-sweep.svg"
-        path.write_text(charts.sweep_svg(sweep), encoding="utf-8")
+        path.write_text(charts.sweep_svg(sweep), encoding="utf-8", newline="\n")
         written.append(path)
     if args.scale:
         scale = experiments.ScaleReport.model_validate_json(
             Path(args.scale).read_text(encoding="utf-8")
         )
         path = out / "chart-scale.svg"
-        path.write_text(charts.scale_svg(scale), encoding="utf-8")
+        path.write_text(charts.scale_svg(scale), encoding="utf-8", newline="\n")
         written.append(path)
     if not written:
         raise SystemExit("give at least one of --eval, --sweep, --scale")
