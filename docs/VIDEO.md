@@ -35,9 +35,9 @@ A recording plan for the submission video (PLAN.md section 15). Every shot uses 
 
 ### 2:30–3:15 One it refuses, and the model going down
 
-- **Show:** the **Exception queue** for the `hard` run, sorted by money at risk. Open the `batched_credit_ambiguous` exception: a ₹1,65,383.85 credit where two different sets of settlements fit exactly.
+- **Show:** the **Review queue** for the `hard` run, sorted by money at risk. Pick the **Batched credit ambiguous** category and open that exception: a ₹1,65,383.85 credit where two different sets of settlements fit exactly.
 - **Say:** Here two answers balance. Concord doesn't guess: it hands it to a person with both options. This month was also run with the model server down: the agent's cases are marked "agent unavailable" and go to review, and every deterministic match still stands. Nothing depends on the model being up.
-- **Show:** click **Accept** or **Reject** on one exception, then the **Audit timeline** with the new review event at the end.
+- **Show:** click **Accept** or **Reject** on one exception, then the **Audit log** (**Latest**) with the new review event at the end.
 
 ### 3:15–4:15 The evaluation
 

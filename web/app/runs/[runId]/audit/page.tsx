@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { apiFailure } from "@/components/errors";
-import { Badge, Card, Loading, Mono } from "@/components/ui";
+import { Badge, Loading, Mono, rise } from "@/components/ui";
 import { VerifyButton } from "@/components/verify-button";
 import { api, runPath } from "@/lib/api";
 import { count, short, when } from "@/lib/format";
@@ -27,31 +27,41 @@ async function Timeline({ params, searchParams }: {
   const last = Math.max(0, page.total - PAGE);
   return (
     <div className="space-y-4">
-      <Card title="Hash-chained audit log"
-        aside={<span className="text-xs text-muted">{count(page.total)} events, append-only</span>}>
-        <p className="mb-4 text-sm text-muted">
-          Each event stores the hash of the one before it, so changing, removing or reordering any event breaks
-          every hash after it. Verify recomputes the chain from the stored events.
-        </p>
+      <section {...rise(1)} className="rise grid gap-6 rounded-2xl border border-line bg-surface p-6 sm:grid-cols-[1fr_auto] sm:items-center">
+        <div>
+          <div className="eyebrow text-muted">Hash-chained · append-only</div>
+          <div className="mt-2 text-3xl font-medium tracking-[-0.03em] tabular-nums">{count(page.total)} events</div>
+          <p className="mt-2 max-w-2xl text-sm text-muted">
+            Each event stores the hash of the one before it, so changing, removing or reordering any event breaks
+            every hash after it. Verify recomputes the chain from the stored events.
+          </p>
+        </div>
         <VerifyButton runId={runId} />
-      </Card>
-      <Card>
-        <ol className="divide-y divide-line">
+      </section>
+
+      <section {...rise(2)} className="rise rounded-2xl border border-line bg-surface">
+        <div className="eyebrow hidden grid-cols-[3.5rem_10rem_5.5rem_1fr_7rem] gap-3 border-b border-line px-5 py-3 text-faint md:grid">
+          <span>Seq</span><span>When</span><span>Actor</span><span>What happened</span><span className="text-right">Hash</span>
+        </div>
+        <ol>
           {page.events.map((e) => (
-            <li key={e.seq} className="py-2">
-              <details>
-                <summary className="grid cursor-pointer grid-cols-[3.5rem_9rem_5rem_1fr_7rem] items-center gap-3 text-sm">
-                  <span className="tabular-nums text-muted">#{e.seq}</span>
-                  <span className="text-xs text-muted">{when(e.ts)}</span>
-                  <Badge tone={ACTOR_TONE[e.actor as keyof typeof ACTOR_TONE] ?? "neutral"}>{e.actor}</Badge>
+            <li key={e.seq} className="border-b border-line last:border-b-0">
+              <details className="group">
+                <summary className="grid cursor-pointer grid-cols-[3.5rem_1fr_auto] items-center gap-3 px-5 py-3 text-sm transition-colors hover:bg-track md:grid-cols-[3.5rem_10rem_5.5rem_1fr_7rem]">
+                  <span className="tabular-nums text-faint">#{e.seq}</span>
+                  <span className="hidden text-xs text-muted md:block">{when(e.ts)}</span>
+                  <span className="hidden md:block">
+                    <Badge tone={ACTOR_TONE[e.actor as keyof typeof ACTOR_TONE] ?? "neutral"}>{e.actor}</Badge>
+                  </span>
                   <span className="min-w-0 truncate">{e.summary}</span>
-                  <span className="text-right text-xs text-muted" title={e.hash}><Mono>{short(e.hash)}</Mono></span>
+                  <span className="text-right text-xs text-faint" title={e.hash}><Mono>{short(e.hash)}</Mono></span>
                 </summary>
-                <div className="mt-3 space-y-2 pl-[4.25rem] text-xs">
-                  <div className="text-muted">
+                <div className="space-y-2 bg-track px-5 pt-1 pb-4 text-xs md:pl-[5.25rem]">
+                  <div className="text-muted md:hidden">{when(e.ts)} · {e.actor}</div>
+                  <div className="text-muted break-all">
                     action <Mono>{e.action}</Mono> · hash <Mono>{e.hash}</Mono> · follows <Mono>{e.prev_hash}</Mono>
                   </div>
-                  <pre className="max-h-80 overflow-auto rounded-md bg-page p-3 font-mono text-[0.75rem]">
+                  <pre className="max-h-80 overflow-auto rounded-xl border border-line bg-page p-3 font-mono text-[0.75rem]">
                     {JSON.stringify(e.payload, null, 2)}
                   </pre>
                 </div>
@@ -59,18 +69,19 @@ async function Timeline({ params, searchParams }: {
             </li>
           ))}
         </ol>
-        <nav className="mt-4 flex items-center justify-between text-sm" aria-label="Pages">
-          <span className="text-muted">
-            Events {count(offset)}–{count(Math.min(offset + PAGE, page.total) - 1)} of {count(page.total)}
-          </span>
-          <span className="flex gap-3">
-            {offset > 0 && <Link className="text-accent" href={`?offset=0`}>First</Link>}
-            {offset > 0 && <Link className="text-accent" href={`?offset=${Math.max(0, offset - PAGE)}`}>Previous</Link>}
-            {offset + PAGE < page.total && <Link className="text-accent" href={`?offset=${offset + PAGE}`}>Next</Link>}
-            {offset < last && <Link className="text-accent" href={`?offset=${last}`}>Latest</Link>}
-          </span>
-        </nav>
-      </Card>
+      </section>
+
+      <nav className="flex flex-wrap items-center justify-between gap-3" aria-label="Pages">
+        <span className="eyebrow text-faint">
+          Events {count(offset)}–{count(Math.min(offset + PAGE, page.total) - 1)} of {count(page.total)}
+        </span>
+        <span className="flex flex-wrap gap-2">
+          {offset > 0 && <Link className="pill" href={`?offset=0`}>First</Link>}
+          {offset > 0 && <Link className="pill" href={`?offset=${Math.max(0, offset - PAGE)}`}>← Previous</Link>}
+          {offset + PAGE < page.total && <Link className="pill pill-solid" href={`?offset=${offset + PAGE}`}>Next →</Link>}
+          {offset < last && <Link className="pill" href={`?offset=${last}`}>Latest</Link>}
+        </span>
+      </nav>
     </div>
   );
 }

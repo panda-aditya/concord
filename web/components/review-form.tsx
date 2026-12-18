@@ -29,19 +29,18 @@ export function ReviewForm({ runId, exceptionId }: { runId: string; exceptionId:
         placeholder="Your name"
         aria-label="Reviewer"
         maxLength={80}
-        className="w-32 rounded-md border border-line bg-page px-2 py-1 text-sm"
+        className="field w-32 py-1.5"
       />
       <input name="note" placeholder="Note (optional)" aria-label="Note" maxLength={2000}
-        className="w-44 rounded-md border border-line bg-page px-2 py-1 text-sm" />
-      <button type="submit" name="decision" value="accept" disabled={pending}
-        className="rounded-md bg-good px-3 py-1 text-sm font-medium text-surface disabled:opacity-50">
+        className="field w-44 py-1.5" />
+      <button type="submit" name="decision" value="accept" disabled={pending} className="pill pill-solid">
         Accept
       </button>
-      <button type="submit" name="decision" value="reject" disabled={pending}
-        className="rounded-md border border-line px-3 py-1 text-sm font-medium text-bad disabled:opacity-50">
+      <button type="submit" name="decision" value="reject" disabled={pending} className="pill text-bad">
         Reject
       </button>
-      {state.message && (
+      {pending && <span role="status" className="eyebrow text-faint">Saving…</span>}
+      {!pending && state.message && (
         <span role="status" className={`text-xs ${state.ok ? "text-good" : "text-bad"}`}>
           {state.message}
         </span>

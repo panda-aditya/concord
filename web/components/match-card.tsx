@@ -1,4 +1,4 @@
-import { KeyValues, Mono, TextLink, Badge } from "@/components/ui";
+import { Badge, KeyValues, Mono, TextLink } from "@/components/ui";
 import { KIND_LABEL, percent, rupees, STAGE_LABEL } from "@/lib/format";
 import type { Json, MatchView } from "@/lib/types";
 
@@ -14,60 +14,62 @@ function show(value: Json, key: string): string {
 export function MatchCard({ match, runId, focus }: { match: MatchView; runId: string; focus?: string }) {
   const a = match.arithmetic;
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="info">Loop {match.loop}</Badge>
         <Badge>{STAGE_LABEL[match.stage] ?? match.stage}</Badge>
         <span className="text-sm text-ink">
           rule <Mono>{match.rule}</Mono>
         </span>
-        <span className="text-sm text-muted">confidence {percent(match.confidence_bps)}</span>
+        <span className="ml-auto text-sm text-muted">confidence {percent(match.confidence_bps)}</span>
       </div>
 
       <div>
-        <h3 className="mb-2 text-xs font-medium text-muted">Records</h3>
-        <table className="w-full text-sm">
-          <tbody className="divide-y divide-line">
-            {match.members.map((m) => (
-              <tr key={`${m.kind}:${m.id}`} className={m.id === focus ? "bg-info-bg" : undefined}>
-                <td className="py-1.5 pr-3 text-muted">{KIND_LABEL[m.kind]}</td>
-                <td className="py-1.5 pr-3">
-                  <TextLink href={`/runs/${runId}/explorer?kind=${m.kind}&id=${encodeURIComponent(m.id)}`}>
-                    <Mono>{m.id}</Mono>
-                  </TextLink>
-                </td>
-                <td className="py-1.5 pr-3 text-muted">{m.label}</td>
-                <td className="py-1.5 text-right tabular-nums">{rupees(m.amount)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <h3 className="eyebrow mb-2 text-muted">Records</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <tbody>
+              {match.members.map((m) => (
+                <tr key={`${m.kind}:${m.id}`} className={`border-t border-line ${m.id === focus ? "bg-accent-soft" : ""}`}>
+                  <td className="py-2 pr-3 pl-2 whitespace-nowrap text-muted">{KIND_LABEL[m.kind]}</td>
+                  <td className="py-2 pr-3">
+                    <TextLink href={`/runs/${runId}/explorer?kind=${m.kind}&id=${encodeURIComponent(m.id)}`}>
+                      <Mono>{m.id}</Mono>
+                    </TextLink>
+                  </td>
+                  <td className="py-2 pr-3 text-muted">{m.label}</td>
+                  <td className="py-2 pr-2 text-right whitespace-nowrap tabular-nums">{rupees(m.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div>
-        <h3 className="mb-2 text-xs font-medium text-muted">Arithmetic</h3>
+        <h3 className="eyebrow mb-2 text-muted">Arithmetic</h3>
         <table className="w-full text-sm">
           <tbody>
             {a.lines.map((l) => (
-              <tr key={l.label}>
-                <td className="py-1 text-muted">{l.label}</td>
-                <td className="py-1 text-right tabular-nums">{rupees(l.amount)}</td>
+              <tr key={l.label} className="border-t border-line">
+                <td className="py-2 text-muted">{l.label}</td>
+                <td className="py-2 text-right tabular-nums">{rupees(l.amount)}</td>
               </tr>
             ))}
             <tr className="border-t border-line">
-              <td className="py-1 text-muted">Difference ({a.lines[0]?.label.toLowerCase()} − {a.lines[1]?.label.toLowerCase()})</td>
-              <td className="py-1 text-right tabular-nums">{rupees(a.difference)}</td>
+              <td className="py-2 text-muted">Difference ({a.lines[0]?.label.toLowerCase()} − {a.lines[1]?.label.toLowerCase()})</td>
+              <td className="py-2 text-right tabular-nums">{rupees(a.difference)}</td>
             </tr>
             {a.journal_total !== 0 && (
-              <tr>
-                <td className="py-1 text-muted">Covered by proposed journal entries (effect on the control account)</td>
-                <td className="py-1 text-right tabular-nums">{rupees(a.journal_total)}</td>
+              <tr className="border-t border-line">
+                <td className="py-2 text-muted">Covered by proposed journal entries (effect on the control account)</td>
+                <td className="py-2 text-right tabular-nums">{rupees(a.journal_total)}</td>
               </tr>
             )}
-            <tr className="font-medium">
-              <td className="py-1">Unexplained</td>
-              <td className={`py-1 text-right tabular-nums ${a.unexplained === 0 ? "text-good" : "text-bad"}`}>
-                {rupees(a.unexplained)}
+            <tr className="border-t border-line-strong font-medium">
+              <td className="py-2">Unexplained</td>
+              <td className={`py-2 text-right tabular-nums ${a.unexplained === 0 ? "text-good" : "text-bad"}`}>
+                {a.unexplained === 0 ? "✓ " : ""}{rupees(a.unexplained)}
               </td>
             </tr>
           </tbody>
@@ -76,11 +78,11 @@ export function MatchCard({ match, runId, focus }: { match: MatchView; runId: st
 
       {match.journal_entries.length > 0 && (
         <div>
-          <h3 className="mb-2 text-xs font-medium text-muted">Proposed journal entries (never posted)</h3>
-          <ul className="space-y-1 text-sm">
+          <h3 className="eyebrow mb-2 text-muted">Proposed journal entries · never posted</h3>
+          <ul className="space-y-1.5 text-sm">
             {match.journal_entries.map((j, i) => (
-              <li key={i}>
-                Dr {String(j.debit_account)} / Cr {String(j.credit_account)}{" "}
+              <li key={i} className="rounded-lg bg-track px-3 py-2">
+                <Mono>Dr {String(j.debit_account)} / Cr {String(j.credit_account)}</Mono>{" "}
                 <span className="tabular-nums">{typeof j.amount === "number" ? rupees(j.amount) : ""}</span>
                 {j.memo ? <span className="text-muted"> · {String(j.memo)}</span> : null}
               </li>
@@ -91,7 +93,7 @@ export function MatchCard({ match, runId, focus }: { match: MatchView; runId: st
 
       {Object.keys(match.evidence).length > 0 && (
         <div>
-          <h3 className="mb-2 text-xs font-medium text-muted">Evidence</h3>
+          <h3 className="eyebrow mb-2 text-muted">Evidence</h3>
           <KeyValues rows={Object.entries(match.evidence).map(([k, v]) => [k, <Mono key={k}>{show(v, k)}</Mono>])} />
         </div>
       )}

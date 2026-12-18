@@ -1,9 +1,52 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { apiFailure } from "@/components/errors";
-import { Card, Loading, Mono, Notice, TextLink } from "@/components/ui";
+import { Loading, Meter, Mono, Notice, rise } from "@/components/ui";
 import { api } from "@/lib/api";
-import { count, when } from "@/lib/format";
+import { count, label, when } from "@/lib/format";
 import type { RunSummary } from "@/lib/types";
+
+function RunCard({ r, step }: { r: RunSummary; step: number }) {
+  const left = r.exceptions - r.reviewed;
+  const { className, style } = rise(step);
+  return (
+    <Link href={`/runs/${r.run_id}`} style={style}
+      className={`${className} group relative flex flex-col justify-between gap-8 rounded-2xl border border-line bg-surface p-6 transition-colors hover:border-line-strong hover:bg-raised`}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-2xl font-medium tracking-[-0.03em] text-ink">
+            {r.label ? label(r.label) : "Untitled run"}
+          </div>
+          <div className="mt-1 truncate text-xs text-muted">
+            <Mono>{r.run_id}</Mono> · {when(r.recorded_at)}
+          </div>
+        </div>
+        <span className="pill shrink-0 px-3 transition-colors group-hover:pill-solid" aria-hidden>Open →</span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-4">
+        <div>
+          <div className="eyebrow text-muted">Records</div>
+          <div className="mt-1 text-xl font-medium tabular-nums">{count(r.records)}</div>
+        </div>
+        <div>
+          <div className="eyebrow text-muted">Matches</div>
+          <div className="mt-1 text-xl font-medium tabular-nums">{count(r.accepted)}</div>
+        </div>
+        <div>
+          <div className="eyebrow text-muted">To review</div>
+          <div className={`mt-1 text-xl font-medium tabular-nums ${left > 0 ? "text-accent-ink" : "text-good"}`}>
+            {count(left)}
+          </div>
+        </div>
+      </div>
+
+      <Meter value={r.reviewed} max={r.exceptions} tone={left === 0 ? "good" : "accent"}
+        label={r.exceptions === 0 ? "No exceptions: everything reconciled automatically"
+          : `${count(r.reviewed)} of ${count(r.exceptions)} exceptions reviewed`} />
+    </Link>
+  );
+}
 
 async function Runs() {
   let runs: RunSummary[];
@@ -20,52 +63,16 @@ async function Runs() {
     );
   }
   return (
-    <Card title="Recorded runs">
-      <table className="w-full text-sm">
-        <thead className="text-left text-xs text-muted">
-          <tr>
-            <th className="pb-2 font-medium">Run</th>
-            <th className="pb-2 font-medium">Dataset</th>
-            <th className="pb-2 font-medium">Recorded</th>
-            <th className="pb-2 text-right font-medium">Records</th>
-            <th className="pb-2 text-right font-medium">Matches</th>
-            <th className="pb-2 text-right font-medium">Exceptions</th>
-            <th className="pb-2 text-right font-medium">Reviewed</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line">
-          {runs.map((r) => (
-            <tr key={r.run_id}>
-              <td className="py-2">
-                <TextLink href={`/runs/${r.run_id}`}>
-                  <Mono>{r.run_id}</Mono>
-                </TextLink>
-              </td>
-              <td className="py-2">{r.label || "—"}</td>
-              <td className="py-2 text-muted">{when(r.recorded_at)}</td>
-              <td className="py-2 text-right tabular-nums">{count(r.records)}</td>
-              <td className="py-2 text-right tabular-nums">{count(r.accepted)}</td>
-              <td className="py-2 text-right tabular-nums">{count(r.exceptions)}</td>
-              <td className="py-2 text-right tabular-nums">
-                {count(r.reviewed)} / {count(r.exceptions)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Card>
+    <div className="grid gap-4 md:grid-cols-2">
+      {runs.map((r, i) => <RunCard key={r.run_id} r={r} step={i + 2} />)}
+    </div>
   );
 }
 
 export default function Home() {
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Runs</h1>
-        <p className="mt-1 text-sm text-muted">
-          Each run reconciles a ledger, Razorpay&apos;s settlement report and a bank statement.
-        </p>
-      </div>
+      <h1 {...rise(0)} className="rise text-2xl font-medium tracking-[-0.03em] text-ink sm:text-3xl">Runs</h1>
       <Suspense fallback={<Loading what="runs" />}>
         <Runs />
       </Suspense>

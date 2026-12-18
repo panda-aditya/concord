@@ -1,63 +1,80 @@
 @import "tailwindcss";
 
-/* Roles, not raw colours: components use these names, and dark mode swaps the values here. */
-:root {
-  color-scheme: light;
-  --page: #f6f7f9;
-  --surface: #ffffff;
-  --line: #e4e6eb;
-  --ink: #191919;
-  --muted: #5f6470;
-  --chip: #eef0f3;
-  --accent: #1f6fd1;
-  --series-1: #257de0;
-  --series-2: #f47230;
-  --track: #eef0f3;
-  --good: #0b7a24;
-  --good-bg: #e5f4e8;
-  --warn: #8a5a00;
-  --warn-bg: #fbf0d9;
-  --bad: #b42323;
-  --bad-bg: #fbe5e5;
-  --info: #1f5fb4;
-  --info-bg: #e5eefb;
+/*
+ * Roles, not raw colours: components use these names and the theme swaps the values.
+ * Dark is the default (and what a browser without JavaScript gets); the inline script in
+ * app/layout.tsx sets data-theme before first paint from the saved choice or the system setting.
+ * Orange means "needs a person": exceptions, money at risk, records left for review.
+ */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0c0b;
+  --surface: #111210;
+  --raised: #171816;
+  --line: rgb(236 231 220 / 0.11);
+  --line-strong: rgb(236 231 220 / 0.22);
+  --ink: #ece7dc;
+  --muted: #a4a099;
+  --faint: #7a7770;
+  --accent: #ff5a24;
+  --accent-ink: #ff7d52;
+  --accent-soft: rgb(255 90 36 / 0.12);
+  --track: rgb(236 231 220 / 0.07);
+  --series-1: #cfc9be;
+  --good: #7ad391;
+  --good-bg: rgb(122 211 145 / 0.12);
+  --warn: #f2bb55;
+  --warn-bg: rgb(242 187 85 / 0.12);
+  --bad: #ff7b72;
+  --bad-bg: rgb(255 123 114 / 0.12);
+  --info: #a9c1de;
+  --info-bg: rgb(169 193 222 / 0.1);
+  --glow: rgb(255 90 36 / 0.14);
+  --dots: rgb(236 231 220 / 0.045);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --page: #111214;
-    --surface: #191919;
-    --line: #2c2f35;
-    --ink: #efefef;
-    --muted: #9c9c9c;
-    --chip: #26292e;
-    --accent: #5aa2f0;
-    --series-1: #338ced;
-    --series-2: #e76624;
-    --track: #26292e;
-    --good: #5cc970;
-    --good-bg: #16301c;
-    --warn: #e7b54a;
-    --warn-bg: #33280f;
-    --bad: #f07a7a;
-    --bad-bg: #3a1a1a;
-    --info: #7fb2f2;
-    --info-bg: #182a44;
-  }
+[data-theme="light"] {
+  color-scheme: light;
+  --page: #f2efe7;
+  --surface: #faf8f3;
+  --raised: #ffffff;
+  --line: rgb(22 23 20 / 0.11);
+  --line-strong: rgb(22 23 20 / 0.24);
+  --ink: #161714;
+  --muted: #5d5a54;
+  --faint: #7f7c75;
+  --accent: #e5470c;
+  --accent-ink: #b8390a;
+  --accent-soft: rgb(229 71 12 / 0.09);
+  --track: rgb(22 23 20 / 0.07);
+  --series-1: #3a3934;
+  --good: #1c7a39;
+  --good-bg: #e1efe3;
+  --warn: #8a5800;
+  --warn-bg: #f5e9cf;
+  --bad: #b3261e;
+  --bad-bg: #f6e0dd;
+  --info: #2b5a8a;
+  --info-bg: #e1e9f2;
+  --glow: rgb(229 71 12 / 0.09);
+  --dots: rgb(22 23 20 / 0.055);
 }
 
 @theme inline {
   --color-page: var(--page);
   --color-surface: var(--surface);
+  --color-raised: var(--raised);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
-  --color-chip: var(--chip);
+  --color-faint: var(--faint);
   --color-accent: var(--accent);
-  --color-series-1: var(--series-1);
-  --color-series-2: var(--series-2);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
   --color-track: var(--track);
+  --color-series-1: var(--series-1);
   --color-good: var(--good);
   --color-good-bg: var(--good-bg);
   --color-warn: var(--warn);
@@ -66,11 +83,152 @@
   --color-bad-bg: var(--bad-bg);
   --color-info: var(--info);
   --color-info-bg: var(--info-bg);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-instrument);
   --font-mono: var(--font-geist-mono);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html {
+  background: var(--page);
 }
 
 body {
-  background: var(--page);
+  background:
+    radial-gradient(60rem 28rem at 10% -8rem, var(--glow), transparent 70%),
+    radial-gradient(circle at 1px 1px, var(--dots) 1px, transparent 0) 0 0 / 22px 22px,
+    var(--page);
+  background-attachment: fixed;
   color: var(--ink);
+}
+
+::selection {
+  background: var(--accent);
+  color: #0b0c0b;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Small uppercase mono labels: the house style for anything that names rather than says. */
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Pill buttons: outline by default, solid for the one action a screen wants. */
+@utility pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  border: 1px solid var(--line-strong);
+  padding: 0.5rem 1rem;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color 0.2s,
+    color 0.2s,
+    border-color 0.2s;
+  &:hover:not(:disabled) {
+    border-color: var(--ink);
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+@utility pill-solid {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--page);
+  &:hover:not(:disabled) {
+    background: transparent;
+    color: var(--ink);
+  }
+}
+
+@utility pill-accent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0b0c0b;
+  &:hover:not(:disabled) {
+    background: transparent;
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+}
+
+@utility field {
+  border-radius: 9999px;
+  border: 1px solid var(--line-strong);
+  background: var(--page);
+  padding: 0.5rem 0.875rem;
+  font-size: 0.875rem;
+  color: var(--ink);
+  &::placeholder {
+    color: var(--faint);
+  }
+  &:focus {
+    border-color: var(--ink);
+    outline: none;
+  }
+}
+
+/* One staggered entrance per page; nothing moves for people who ask for less motion. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@utility rise {
+  animation: rise 0.7s var(--ease-out-expo) both;
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@utility skeleton {
+  background: linear-gradient(90deg, var(--track) 25%, var(--line) 50%, var(--track) 75%) 0 0 / 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+/* Which icon the theme toggle shows is CSS's job, so the server and the browser render the same HTML. */
+[data-theme="light"] .when-dark,
+:root:not([data-theme="light"]) .when-light {
+  display: none;
+}
+
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -26,13 +26,13 @@ How the pieces fit, with a diagram: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 Four server-rendered screens over a run recorded in the results store. Accept and reject write an audit event and nothing else.
 
-![The dashboard: run overview, exception queue, match explorer, and the audit timeline verifying its hash chain](docs/images/dashboard.gif)
+![The dashboard: run overview, review queue, match explorer, the audit log verifying its hash chain, and the overview in the light theme](docs/images/dashboard.gif)
 
-| Run overview | Exception queue |
+| Run overview | Review queue |
 |---|---|
-| ![Run overview: match rate, precision, money reconciled vs in exceptions, throughput and the stage funnel](docs/images/dashboard-overview.jpg) | ![Exception queue sorted by money at risk, with diagnoses and accept/reject](docs/images/dashboard-exceptions.jpg) |
-| **Match explorer** | **Audit timeline** |
-| ![Match explorer: a bank credit paid by four settlements, with the rule, records and arithmetic](docs/images/dashboard-explorer.jpg) | ![Audit timeline with a verified hash chain](docs/images/dashboard-audit.jpg) |
+| ![Run overview: match rate, precision, throughput, the money that needs a person, and the stage funnel](docs/images/dashboard-overview.jpg) | ![Review queue sorted by money at risk, filtered to what's still to review, with diagnoses and accept/reject](docs/images/dashboard-exceptions.jpg) |
+| **Match explorer** | **Audit log** |
+| ![Match explorer: a bank credit paid by four settlements, with the rule, records and arithmetic](docs/images/dashboard-explorer.jpg) | ![Audit log with a verified hash chain](docs/images/dashboard-audit.jpg) |
 
 The run shown is a `hard` month with the model server down: the agent's cases went to review marked "agent unavailable", and the deterministic matches are unaffected.
 
