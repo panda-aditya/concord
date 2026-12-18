@@ -444,6 +444,7 @@ A review of the first version found twelve problems, all fixed with a test that 
 - **Dark by default, light on request.** The theme follows the system setting until someone picks one with the toggle; the choice is kept in `localStorage` (`concord.theme`). An inline script in `<head>` sets `data-theme` before first paint, as the Next.js guide on preventing a flash before hydration describes, so the root layout reads no cookie and the pages stay prerendered. The toggle's icon is chosen by CSS from `data-theme`, so the server and the browser render the same HTML.
 - **Type and controls.** Instrument Sans for text and figures, Geist Mono in small capitals for labels, and pill buttons, after the owner's site.
 - **Streamlined screens.** The overview leads with the match rate and a "needs a person" panel that links to the queue; run details, accuracy and agent counts fold away. The review queue opens on what's still to review, filters by category and pages 20 at a time, so a decision drops out of view once it's made. The explorer list marks matched and exception records with a dot and a text label for screen readers.
+- **A working tool, not a showcase.** Finance teams use it daily, so screens carry plain titles (Runs, the run's name) and no taglines, decorative flourishes or footer copy.
 - **Tabs renamed** to Review queue and Audit log, the words a reviewer would use; the routes are unchanged.
 
 **Alternatives.**

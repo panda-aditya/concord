@@ -53,12 +53,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </div>
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 px-5 py-8 sm:px-8 sm:py-10">{children}</main>
-        <footer className="border-t border-line">
-          <div className="eyebrow mx-auto flex max-w-7xl flex-wrap justify-between gap-2 px-5 py-5 text-faint sm:px-8">
-            <span>Concord · amounts exact to the paisa</span>
-            <span>Reviews write a hash-chained audit event</span>
-          </div>
-        </footer>
       </body>
     </html>
   );

@@ -25,9 +25,8 @@ async function Header({ params }: { params: Promise<{ runId: string }> }) {
           <Mono>{runId}</Mono>
         </div>
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <h1 className="text-3xl font-medium tracking-[-0.04em] text-ink sm:text-5xl">
+          <h1 className="text-2xl font-medium tracking-[-0.03em] text-ink sm:text-3xl">
             {o?.label ? label(o.label) : "Run"}
-            <span className="text-accent">.</span>
           </h1>
           {o && (
             <p className="text-sm text-muted">
