@@ -1,0 +1,1224 @@
+{
+  "generated_at": "2026-12-18 05:01 UTC",
+  "versions": {
+    "code": "0.1.0",
+    "matcher": "1",
+    "generator": "5"
+  },
+  "machine": {
+    "cpu": "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics",
+    "logical_cpus": "16",
+    "memory": "15 GB",
+    "os": "Windows-11",
+    "python": "3.12.13"
+  },
+  "base": "realistic",
+  "top": "adversarial",
+  "seeds": [
+    100,
+    101,
+    102,
+    103,
+    104
+  ],
+  "n_orders": 2000,
+  "levels_pct": [
+    0,
+    25,
+    50,
+    75,
+    100
+  ],
+  "points": [
+    {
+      "knob": "batching_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21920,
+        "match_rate_bps": 9628,
+        "min_match_rate_bps": 9600,
+        "ceiling_bps": 9641,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 0,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "batching_rate",
+      "level_pct": 25,
+      "value": "0.125",
+      "summary": {
+        "datasets": 5,
+        "records": 21848,
+        "match_rate_bps": 9628,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9641,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "batching_rate",
+      "level_pct": 50,
+      "value": "0.25",
+      "summary": {
+        "datasets": 5,
+        "records": 21784,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9600,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "batching_rate",
+      "level_pct": 75,
+      "value": "0.375",
+      "summary": {
+        "datasets": 5,
+        "records": 21706,
+        "match_rate_bps": 9621,
+        "min_match_rate_bps": 9598,
+        "ceiling_bps": 9638,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 2,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "batching_rate",
+      "level_pct": 100,
+      "value": "0.5",
+      "summary": {
+        "datasets": 5,
+        "records": 21642,
+        "match_rate_bps": 9618,
+        "min_match_rate_bps": 9595,
+        "ceiling_bps": 9635,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 2,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_missing_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_missing_rate",
+      "level_pct": 25,
+      "value": "0.0875",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_missing_rate",
+      "level_pct": 50,
+      "value": "0.175",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_missing_rate",
+      "level_pct": 75,
+      "value": "0.2625",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_missing_rate",
+      "level_pct": 100,
+      "value": "0.35",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9625,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_garble_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 0,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_garble_rate",
+      "level_pct": 25,
+      "value": "0.05",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_garble_rate",
+      "level_pct": 50,
+      "value": "0.1",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 3,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_garble_rate",
+      "level_pct": 75,
+      "value": "0.15",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 3,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "utr_garble_rate",
+      "level_pct": 100,
+      "value": "0.2",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 3,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "narration_noise",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "narration_noise",
+      "level_pct": 25,
+      "value": "0.225",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "narration_noise",
+      "level_pct": 50,
+      "value": "0.45",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "narration_noise",
+      "level_pct": 75,
+      "value": "0.675",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "narration_noise",
+      "level_pct": 100,
+      "value": "0.9",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "date_lag_days",
+      "level_pct": 0,
+      "value": "0",
+      "summary": {
+        "datasets": 5,
+        "records": 21862,
+        "match_rate_bps": 9629,
+        "min_match_rate_bps": 9604,
+        "ceiling_bps": 9643,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "date_lag_days",
+      "level_pct": 25,
+      "value": "0",
+      "summary": {
+        "datasets": 5,
+        "records": 21862,
+        "match_rate_bps": 9629,
+        "min_match_rate_bps": 9604,
+        "ceiling_bps": 9643,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "date_lag_days",
+      "level_pct": 50,
+      "value": "1",
+      "summary": {
+        "datasets": 5,
+        "records": 21860,
+        "match_rate_bps": 9629,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9642,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "date_lag_days",
+      "level_pct": 75,
+      "value": "2",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "date_lag_days",
+      "level_pct": 100,
+      "value": "3",
+      "summary": {
+        "datasets": 5,
+        "records": 21855,
+        "match_rate_bps": 9626,
+        "min_match_rate_bps": 9599,
+        "ceiling_bps": 9639,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "receipt_mismatch_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9640,
+        "min_match_rate_bps": 9608,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 26
+      }
+    },
+    {
+      "knob": "receipt_mismatch_rate",
+      "level_pct": 25,
+      "value": "0.075",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9622,
+        "min_match_rate_bps": 9588,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "receipt_mismatch_rate",
+      "level_pct": 50,
+      "value": "0.15",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9606,
+        "min_match_rate_bps": 9555,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 30
+      }
+    },
+    {
+      "knob": "receipt_mismatch_rate",
+      "level_pct": 75,
+      "value": "0.225",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9596,
+        "min_match_rate_bps": 9546,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 31
+      }
+    },
+    {
+      "knob": "receipt_mismatch_rate",
+      "level_pct": 100,
+      "value": "0.3",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9577,
+        "min_match_rate_bps": 9537,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 32
+      }
+    },
+    {
+      "knob": "partial_refund_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21512,
+        "match_rate_bps": 9617,
+        "min_match_rate_bps": 9590,
+        "ceiling_bps": 9632,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "partial_refund_rate",
+      "level_pct": 25,
+      "value": "0.03",
+      "summary": {
+        "datasets": 5,
+        "records": 21773,
+        "match_rate_bps": 9626,
+        "min_match_rate_bps": 9599,
+        "ceiling_bps": 9639,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "partial_refund_rate",
+      "level_pct": 50,
+      "value": "0.06",
+      "summary": {
+        "datasets": 5,
+        "records": 22036,
+        "match_rate_bps": 9631,
+        "min_match_rate_bps": 9604,
+        "ceiling_bps": 9645,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "partial_refund_rate",
+      "level_pct": 75,
+      "value": "0.09",
+      "summary": {
+        "datasets": 5,
+        "records": 22289,
+        "match_rate_bps": 9641,
+        "min_match_rate_bps": 9612,
+        "ceiling_bps": 9653,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 0,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "partial_refund_rate",
+      "level_pct": 100,
+      "value": "0.12",
+      "summary": {
+        "datasets": 5,
+        "records": 22585,
+        "match_rate_bps": 9647,
+        "min_match_rate_bps": 9622,
+        "ceiling_bps": 9659,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 0,
+        "exceptions_per_1000": 26
+      }
+    },
+    {
+      "knob": "full_refund_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21683,
+        "match_rate_bps": 9625,
+        "min_match_rate_bps": 9605,
+        "ceiling_bps": 9637,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "full_refund_rate",
+      "level_pct": 25,
+      "value": "0.01",
+      "summary": {
+        "datasets": 5,
+        "records": 21766,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9607,
+        "ceiling_bps": 9639,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "full_refund_rate",
+      "level_pct": 50,
+      "value": "0.02",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "full_refund_rate",
+      "level_pct": 75,
+      "value": "0.03",
+      "summary": {
+        "datasets": 5,
+        "records": 21936,
+        "match_rate_bps": 9628,
+        "min_match_rate_bps": 9602,
+        "ceiling_bps": 9642,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "full_refund_rate",
+      "level_pct": 100,
+      "value": "0.04",
+      "summary": {
+        "datasets": 5,
+        "records": 22012,
+        "match_rate_bps": 9631,
+        "min_match_rate_bps": 9610,
+        "ceiling_bps": 9644,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "dispute_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21745,
+        "match_rate_bps": 9677,
+        "min_match_rate_bps": 9667,
+        "ceiling_bps": 9690,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 26
+      }
+    },
+    {
+      "knob": "dispute_rate",
+      "level_pct": 25,
+      "value": "0.0125",
+      "summary": {
+        "datasets": 5,
+        "records": 21893,
+        "match_rate_bps": 9617,
+        "min_match_rate_bps": 9589,
+        "ceiling_bps": 9630,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "dispute_rate",
+      "level_pct": 50,
+      "value": "0.025",
+      "summary": {
+        "datasets": 5,
+        "records": 22051,
+        "match_rate_bps": 9541,
+        "min_match_rate_bps": 9502,
+        "ceiling_bps": 9556,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 30
+      }
+    },
+    {
+      "knob": "dispute_rate",
+      "level_pct": 75,
+      "value": "0.0375",
+      "summary": {
+        "datasets": 5,
+        "records": 22184,
+        "match_rate_bps": 9491,
+        "min_match_rate_bps": 9460,
+        "ceiling_bps": 9505,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 32
+      }
+    },
+    {
+      "knob": "dispute_rate",
+      "level_pct": 100,
+      "value": "0.05",
+      "summary": {
+        "datasets": 5,
+        "records": 22327,
+        "match_rate_bps": 9453,
+        "min_match_rate_bps": 9434,
+        "ceiling_bps": 9467,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 33
+      }
+    },
+    {
+      "knob": "adjustment_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21840,
+        "match_rate_bps": 9635,
+        "min_match_rate_bps": 9610,
+        "ceiling_bps": 9648,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "adjustment_rate",
+      "level_pct": 25,
+      "value": "0.075",
+      "summary": {
+        "datasets": 5,
+        "records": 21869,
+        "match_rate_bps": 9622,
+        "min_match_rate_bps": 9590,
+        "ceiling_bps": 9635,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "adjustment_rate",
+      "level_pct": 50,
+      "value": "0.15",
+      "summary": {
+        "datasets": 5,
+        "records": 21905,
+        "match_rate_bps": 9606,
+        "min_match_rate_bps": 9566,
+        "ceiling_bps": 9619,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 30
+      }
+    },
+    {
+      "knob": "adjustment_rate",
+      "level_pct": 75,
+      "value": "0.225",
+      "summary": {
+        "datasets": 5,
+        "records": 21948,
+        "match_rate_bps": 9587,
+        "min_match_rate_bps": 9549,
+        "ceiling_bps": 9600,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 32
+      }
+    },
+    {
+      "knob": "adjustment_rate",
+      "level_pct": 100,
+      "value": "0.3",
+      "summary": {
+        "datasets": 5,
+        "records": 22000,
+        "match_rate_bps": 9565,
+        "min_match_rate_bps": 9527,
+        "ceiling_bps": 9578,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 34
+      }
+    },
+    {
+      "knob": "unexplained_delta_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9637,
+        "min_match_rate_bps": 9613,
+        "ceiling_bps": 9650,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "unexplained_delta_rate",
+      "level_pct": 25,
+      "value": "0.025",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "unexplained_delta_rate",
+      "level_pct": 50,
+      "value": "0.05",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9610,
+        "min_match_rate_bps": 9592,
+        "ceiling_bps": 9623,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "unexplained_delta_rate",
+      "level_pct": 75,
+      "value": "0.075",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9604,
+        "min_match_rate_bps": 9583,
+        "ceiling_bps": 9617,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 29
+      }
+    },
+    {
+      "knob": "unexplained_delta_rate",
+      "level_pct": 100,
+      "value": "0.1",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9601,
+        "min_match_rate_bps": 9583,
+        "ceiling_bps": 9614,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 29
+      }
+    },
+    {
+      "knob": "orphan_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 22296,
+        "match_rate_bps": 9817,
+        "min_match_rate_bps": 9786,
+        "ceiling_bps": 9830,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 9
+      }
+    },
+    {
+      "knob": "orphan_rate",
+      "level_pct": 25,
+      "value": "0.025",
+      "summary": {
+        "datasets": 5,
+        "records": 21758,
+        "match_rate_bps": 9583,
+        "min_match_rate_bps": 9566,
+        "ceiling_bps": 9597,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 32
+      }
+    },
+    {
+      "knob": "orphan_rate",
+      "level_pct": 50,
+      "value": "0.05",
+      "summary": {
+        "datasets": 5,
+        "records": 21272,
+        "match_rate_bps": 9351,
+        "min_match_rate_bps": 9313,
+        "ceiling_bps": 9366,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 55
+      }
+    },
+    {
+      "knob": "orphan_rate",
+      "level_pct": 75,
+      "value": "0.075",
+      "summary": {
+        "datasets": 5,
+        "records": 20785,
+        "match_rate_bps": 9100,
+        "min_match_rate_bps": 9073,
+        "ceiling_bps": 9119,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 80
+      }
+    },
+    {
+      "knob": "orphan_rate",
+      "level_pct": 100,
+      "value": "0.1",
+      "summary": {
+        "datasets": 5,
+        "records": 20313,
+        "match_rate_bps": 8851,
+        "min_match_rate_bps": 8800,
+        "ceiling_bps": 8871,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 104
+      }
+    },
+    {
+      "knob": "duplicate_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "duplicate_rate",
+      "level_pct": 25,
+      "value": "0.0125",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "duplicate_rate",
+      "level_pct": 50,
+      "value": "0.025",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "duplicate_rate",
+      "level_pct": 75,
+      "value": "0.0375",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "duplicate_rate",
+      "level_pct": 100,
+      "value": "0.05",
+      "summary": {
+        "datasets": 5,
+        "records": 21857,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "tie_rate",
+      "level_pct": 0,
+      "value": "0.0",
+      "summary": {
+        "datasets": 5,
+        "records": 21811,
+        "match_rate_bps": 9626,
+        "min_match_rate_bps": 9600,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 0,
+        "exceptions_per_1000": 28
+      }
+    },
+    {
+      "knob": "tie_rate",
+      "level_pct": 25,
+      "value": "0.0375",
+      "summary": {
+        "datasets": 5,
+        "records": 21863,
+        "match_rate_bps": 9627,
+        "min_match_rate_bps": 9601,
+        "ceiling_bps": 9640,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "tie_rate",
+      "level_pct": 50,
+      "value": "0.075",
+      "summary": {
+        "datasets": 5,
+        "records": 21901,
+        "match_rate_bps": 9628,
+        "min_match_rate_bps": 9602,
+        "ceiling_bps": 9641,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "tie_rate",
+      "level_pct": 75,
+      "value": "0.1125",
+      "summary": {
+        "datasets": 5,
+        "records": 21935,
+        "match_rate_bps": 9628,
+        "min_match_rate_bps": 9603,
+        "ceiling_bps": 9642,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    },
+    {
+      "knob": "tie_rate",
+      "level_pct": 100,
+      "value": "0.15",
+      "summary": {
+        "datasets": 5,
+        "records": 21985,
+        "match_rate_bps": 9629,
+        "min_match_rate_bps": 9604,
+        "ceiling_bps": 9642,
+        "precision_bps": 10000,
+        "min_precision_bps": 10000,
+        "wrong": 0,
+        "unsafe": 1,
+        "exceptions_per_1000": 27
+      }
+    }
+  ]
+}
