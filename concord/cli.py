@@ -17,7 +17,8 @@ from concord.audit import (
     verify_run,
 )
 from concord.eval import baseline as ci_baseline
-from concord.eval.report import Report, report_id_for, write_report
+from concord.eval import experiments
+from concord.eval.report import Report, read_report, report_id_for, write_report
 from concord.eval.runner import AgentSetup, DatasetRun, machine, run_all, versions
 from concord.eval.score import format_bps, score
 from concord.llm import (
@@ -348,6 +349,145 @@ def _eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _int_list(text: str, flag: str) -> tuple[int, ...]:
+    try:
+        values = tuple(int(part) for part in text.split(",") if part.strip())
+    except ValueError:
+        raise SystemExit(f"{flag} takes comma-separated whole numbers") from None
+    if not values:
+        raise SystemExit(f"{flag} is empty")
+    return values
+
+
+def _write_experiment(out: Path, name: str, json_text: str, markdown: str) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{name}.json").write_text(json_text, encoding="utf-8", newline="\n")
+    (out / f"{name}.md").write_text(markdown, encoding="utf-8", newline="\n")
+    print((out / f"{name}.json").as_posix())
+    print((out / f"{name}.md").as_posix())
+
+
+def _sweep(args: argparse.Namespace) -> int:
+    seeds = _parse_seeds(args.seeds)
+    known = experiments.sweep_knobs()
+    knobs = known if not args.knobs else tuple(k.strip() for k in args.knobs.split(",") if k)
+    unknown = [k for k in knobs if k not in known]
+    if unknown:
+        raise SystemExit(f"--knobs takes a comma-separated list of {list(known)}")
+    levels = _int_list(args.levels, "--levels")
+    if any(not 0 <= level <= 100 for level in levels):
+        raise SystemExit("--levels are percentages from 0 to 100")
+    if args.n < 1:
+        raise SystemExit("--n must be at least 1")
+
+    def progress(point: experiments.SweepPoint) -> None:
+        s = point.summary
+        print(
+            f"{point.knob} at {point.level_pct}% ({point.value}): match rate "
+            f"{format_bps(s['match_rate_bps'])}, precision {format_bps(s['precision_bps'])}",
+            flush=True,
+        )
+
+    report = experiments.run_sweep(seeds, args.n, _now(), knobs, levels, progress)
+    _write_experiment(
+        args.out, "sweep", report.model_dump_json(indent=2), experiments.render_sweep(report)
+    )
+    return 0
+
+
+def _scale(args: argparse.Namespace) -> int:
+    if args.preset not in PRESETS:
+        raise SystemExit(f"--preset is one of {sorted(PRESETS)}")
+    targets = _int_list(args.records, "--records")
+    if any(t < 1 for t in targets) or args.repeats < 1:
+        raise SystemExit("--records and --repeats must be at least 1")
+
+    def progress(point: experiments.ScalePoint) -> None:
+        print(
+            f"{point.records:,} records: {point.records_per_second:,} records/s, "
+            f"match {point.match_ms:,} ms (median of {point.repeats})",
+            flush=True,
+        )
+
+    report = experiments.run_scale(args.preset, args.seed, _now(), targets, args.repeats, progress)
+    _write_experiment(
+        args.out, "scale", report.model_dump_json(indent=2), experiments.render_scale(report)
+    )
+    return 0
+
+
+def _charts(args: argparse.Namespace) -> int:
+    from concord.eval import charts
+
+    out: Path = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    if args.eval:
+        report = read_report(Path(args.eval))
+        presets = ", ".join(report.presets)
+        subtitle = (
+            f"Match rate after each step, pooled over seeds {report.seeds[0]}–{report.seeds[-1]} "
+            f"({presets}; {report.n_orders:,} orders each)."
+        )
+        path = out / "chart-ablation.svg"
+        path.write_text(
+            charts.ablation_svg(charts.ablation_rows(report), subtitle), encoding="utf-8"
+        )
+        written.append(path)
+    if args.sweep:
+        sweep = experiments.SweepReport.model_validate_json(
+            Path(args.sweep).read_text(encoding="utf-8")
+        )
+        path = out / "chart-noise-sweep.svg"
+        path.write_text(charts.sweep_svg(sweep), encoding="utf-8")
+        written.append(path)
+    if args.scale:
+        scale = experiments.ScaleReport.model_validate_json(
+            Path(args.scale).read_text(encoding="utf-8")
+        )
+        path = out / "chart-scale.svg"
+        path.write_text(charts.scale_svg(scale), encoding="utf-8")
+        written.append(path)
+    if not written:
+        raise SystemExit("give at least one of --eval, --sweep, --scale")
+    for path in written:
+        print(path.as_posix())
+    return 0
+
+
+def _headline(args: argparse.Namespace) -> int:
+    from concord.eval import headline
+
+    summary_path: Path = args.summary
+    readme_path: Path = args.readme
+    readme = readme_path.read_text(encoding="utf-8")
+    if args.check:
+        h = headline.Headline.model_validate_json(summary_path.read_text(encoding="utf-8"))
+        if headline.current_block(readme) != headline.render_results(h):
+            print(
+                f"{readme_path.as_posix()} doesn't match {summary_path.as_posix()}; "
+                "run `concord headline` to regenerate it"
+            )
+            return 1
+        print(f"{readme_path.as_posix()} matches {summary_path.as_posix()}")
+        return 0
+    if not (args.matcher and args.agent):
+        raise SystemExit("give --matcher and --agent report.json files, or --check")
+    h = headline.build_headline(read_report(args.matcher), read_report(args.agent))
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    summary_path.write_text(h.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
+    readme_path.write_text(
+        headline.replace_block(readme, headline.render_results(h)), encoding="utf-8", newline="\n"
+    )
+    print(summary_path.as_posix())
+    print(readme_path.as_posix())
+    return 0
+
+
 def _eval_baseline(args: argparse.Namespace) -> int:
     path: Path = args.file
     current = ci_baseline.measure()
@@ -395,6 +535,37 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_agent_flags(ev)
     ev.set_defaults(handler=_eval)
+
+    sw = sub.add_parser("sweep", help="noise sweep: one knob at a time, realistic to adversarial")
+    sw.add_argument("--seeds", default="100-104", help="e.g. 100-104 or 0,1,2")
+    sw.add_argument("--n", type=int, default=2000, help="orders per dataset")
+    sw.add_argument("--knobs", default="", help="comma-separated noise knobs (default: all)")
+    sw.add_argument("--levels", default="0,25,50,75,100", help="percent of the adversarial value")
+    sw.add_argument("--out", type=Path, default=Path("reports") / "sweep")
+    sw.set_defaults(handler=_sweep)
+
+    sc = sub.add_parser("scale", help="throughput at about 1k, 10k and 100k records")
+    sc.add_argument("--preset", default="realistic")
+    sc.add_argument("--seed", type=int, default=100)
+    sc.add_argument("--records", default="1000,10000,100000", help="target record counts")
+    sc.add_argument("--repeats", type=int, default=3, help="timed repeats per size (median)")
+    sc.add_argument("--out", type=Path, default=Path("reports") / "scale")
+    sc.set_defaults(handler=_scale)
+
+    ch = sub.add_parser("charts", help="draw SVG charts from eval, sweep and scale JSON")
+    ch.add_argument("--eval", type=Path, default=None, help="report.json from `concord eval`")
+    ch.add_argument("--sweep", type=Path, default=None, help="sweep.json from `concord sweep`")
+    ch.add_argument("--scale", type=Path, default=None, help="scale.json from `concord scale`")
+    ch.add_argument("--out", type=Path, default=Path("docs") / "images")
+    ch.set_defaults(handler=_charts)
+
+    hl = sub.add_parser("headline", help="write the README's results tables from final reports")
+    hl.add_argument("--matcher", type=Path, default=None, help="report.json without the agent")
+    hl.add_argument("--agent", type=Path, default=None, help="report.json with the agent")
+    hl.add_argument("--summary", type=Path, default=Path("docs") / "results" / "headline.json")
+    hl.add_argument("--readme", type=Path, default=Path("README.md"))
+    hl.add_argument("--check", action="store_true", help="check the README matches the summary")
+    hl.set_defaults(handler=_headline)
 
     rep = sub.add_parser(
         "replay", help="rebuild a recorded run from its audit log and check it's byte-identical"

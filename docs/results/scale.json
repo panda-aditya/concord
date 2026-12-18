@@ -1,0 +1,70 @@
+{
+  "generated_at": "2026-12-18 05:14 UTC",
+  "versions": {
+    "code": "0.1.0",
+    "matcher": "1",
+    "generator": "5"
+  },
+  "machine": {
+    "cpu": "AMD Ryzen 9 8945HS w/ Radeon 780M Graphics",
+    "logical_cpus": "16",
+    "memory": "15 GB",
+    "os": "Windows-11",
+    "python": "3.12.13"
+  },
+  "preset": "realistic",
+  "seed": 100,
+  "points": [
+    {
+      "target_records": 1000,
+      "n_orders": 456,
+      "records": 997,
+      "repeats": 3,
+      "generate_ms": 61,
+      "ingest_ms": 19,
+      "stage_ms": {
+        "S1": 85,
+        "S1+S2": 80,
+        "S1+S2+S3": 89
+      },
+      "match_ms": 89,
+      "records_per_second": 9231,
+      "match_rate_bps": 9528,
+      "precision_bps": 10000
+    },
+    {
+      "target_records": 10000,
+      "n_orders": 4566,
+      "records": 9992,
+      "repeats": 3,
+      "generate_ms": 695,
+      "ingest_ms": 399,
+      "stage_ms": {
+        "S1": 1119,
+        "S1+S2": 1541,
+        "S1+S2+S3": 1637
+      },
+      "match_ms": 1637,
+      "records_per_second": 4907,
+      "match_rate_bps": 9638,
+      "precision_bps": 10000
+    },
+    {
+      "target_records": 100000,
+      "n_orders": 45662,
+      "records": 100087,
+      "repeats": 3,
+      "generate_ms": 7222,
+      "ingest_ms": 3582,
+      "stage_ms": {
+        "S1": 21237,
+        "S1+S2": 26179,
+        "S1+S2+S3": 26925
+      },
+      "match_ms": 26925,
+      "records_per_second": 3280,
+      "match_rate_bps": 9631,
+      "precision_bps": 10000
+    }
+  ]
+}

@@ -235,6 +235,15 @@ def write_report(report: Report, out: Path, max_rows: int = 200) -> tuple[Path, 
     return md_path, json_path
 
 
+def read_report(path: Path) -> Report:
+    """Load a `report.json` written by `write_report`, dropping the derived summaries it adds."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload.pop("presets_summary", None)
+    for run in payload.get("runs", []):
+        run.pop("summary", None)
+    return Report.model_validate(payload)
+
+
 def render_markdown(report: Report, max_rows: int = 200) -> str:
     groups = by_preset(report)
     summaries = {p: preset_summary(runs) for p, runs in groups.items()}

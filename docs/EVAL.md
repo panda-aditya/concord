@@ -68,8 +68,8 @@ A proposal is **exactly correct** when its member set equals a ground-truth grou
 ## Experiments
 
 1. **Ablation:** S1 only → +S2 → +S3 → +agent. Shows what each layer buys.
-2. **Noise sweep:** one knob at a time from 0 to its adversarial value, others at `realistic`. Plots match rate and precision.
-3. **Scale:** throughput at 1k / 10k / 100k records.
+2. **Noise sweep** (`concord sweep`): one knob at a time from 0 to its adversarial value in five steps (0, 25, 50, 75 and 100%), others at `realistic`, each point pooled over held-out seeds 100–104 at 2,000 orders. Deterministic stages only. Plots match rate and the ceiling; the table adds precision, worst-seed precision, and wrong and unsafe accepts.
+3. **Scale** (`concord scale`): throughput at about 1k / 10k / 100k records (`realistic`, seed 100), each size matched three times with the median kept, per stage and end to end, on an otherwise idle machine.
 4. **Held-out:** thresholds tuned on seeds 0–9 only; reported on seeds 100–119, which are never used for tuning.
 5. **Real-data smoke test:** one real Razorpay test-mode settlement through the same pipeline (Phase 7).
 
@@ -156,6 +156,32 @@ The controller agent (ADR-022) runs on what S1–S3 leave, with `qwen3.5:9b` thr
 - **Tuning seeds** (`hard` 0–9, first-round code): 210 auto-resolved, 0 false, match rate 90.66% → 91.64%.
 - Records/s in the report includes the model's time, so with the agent it says more about the GPU than the matcher. The `hard` run there was answered entirely from the reply cache and the others mostly fresh, which is why their timings aren't comparable.
 
+## Phase 9 results (final eval, noise sweep, scale)
+
+**Final eval.** The same 80 held-out datasets as Phases 4 and 5, run twice on the final code (ADR-026):
+- **Deterministic stages alone,** on an otherwise idle machine, so the timings are fair: [docs/results/final-heldout-matcher.md](results/final-heldout-matcher.md).
+- **With the agent,** replaying the model's saved replies from the Phase 5 run: [docs/results/final-heldout.md](results/final-heldout.md). It matched the Phase 5 report on every metric, with no new model calls.
+
+The README's results block is generated from both (`concord headline`) and checked by a test, so its numbers are these reports' numbers.
+
+**Noise sweep** ([docs/results/noise-sweep.md](results/noise-sweep.md)): each of the 14 knobs at 0, 25, 50, 75 and 100% of its `adversarial` value, everything else at `realistic`, five held-out seeds (100–104) of 2,000 orders per point: 350 datasets, deterministic stages only.
+- **No wrong accepts at any point,** and precision was 100.00% on every seed. 73 unsafe accepts in total, about one per point; with settlement ties switched off there are none, so they come from the ties the `realistic` base already has (ADR-021).
+- **Orphans cost the most:** at the `adversarial` orphan rate the match rate falls from 98.17% to 88.51%, and the ceiling falls with it (98.30% → 88.71%). The lost records have no partner, so they are exceptions, not misses.
+- **Disputes come next** (96.77% → 94.53%, ceiling alike). Every other knob moves the match rate by less than 1 point.
+- **The one gap that opens is receipt mismatches:** at 30% the match rate drops to 95.77% while the ceiling stays at 96.40%. A ledger entry whose receipt is a typo of another order's real receipt can't be paired safely by S1–S3; that's the case the agent was built for (Phase 5).
+- Refunds slightly raise the match rate, because a refund row is an easy, exact match.
+
+**Scale** ([docs/results/scale.md](results/scale.md)): `realistic`, seed 100, median of three runs on an idle machine.
+
+| Records | Records / s, end to end | S1–S3 | Match rate | Precision |
+|---|---|---|---|---|
+| 997 | 9,231 | 89 ms | 95.28% | 100.00% |
+| 9,992 | 4,907 | 1.6 s | 96.38% | 100.00% |
+| 100,087 | 3,280 | 26.9 s | 96.31% | 100.00% |
+
+- **The first stage is the scaling limit:** S1 takes 1.1 s at 10k records and 21.2 s at 100k, 19 times longer for 10 times the data. Its check that no other record's receipt is one character away from a pairing's compares groups of near-miss keys, and those groups grow with the data. An index over near-miss keys would fix it; it isn't done (ADR-026).
+- 100k records still finish in about 30 s on one core.
+
 ## Targets (from the plan)
 
 | Phase | Target |
@@ -163,3 +189,4 @@ The controller agent (ADR-022) runs on what S1–S3 leave, with `qwen3.5:9b` thr
 | 3 | `easy`: precision 1.0, match rate ≥ 98% |
 | 4 | report for 3 presets × 5 seeds; numbers in README (done: 4 presets × 20 held-out seeds) |
 | 5 | `hard`: agent raises match rate over S1–S3 with false-accept rate ≤ 0.5% on held-out seeds (met: 90.67% → 91.58%, 0.26%) |
+| 9 | final eval at scale; numbers in README match the latest report (done: generated block, checked by a test; scale run to 100k records) |
