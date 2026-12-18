@@ -451,4 +451,4 @@ A review of the first version found twelve problems, all fixed with a test that 
 - **A cookie read on the server.** It would avoid the inline script but make every page request-bound.
 - **A component library (shadcn/ui).** The screens need a handful of controls; a few Tailwind utilities (`pill`, `field`, `eyebrow`) cover them without the dependency.
 
-**Consequences.** Light and dark each have their own values, checked by eye on every screen at desktop and phone widths. The README's screenshots and GIF predate this change and need re-recording.
+**Consequences.** Light and dark each have their own values, checked by eye on every screen at desktop and phone widths. The README's screenshots and GIF were re-recorded in the dark theme, with one light-theme frame in the GIF.

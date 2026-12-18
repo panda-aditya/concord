@@ -125,7 +125,7 @@ async function Explorer({ params, searchParams }: {
           <button className="pill pill-solid">Search</button>
         </form>
         <div className="eyebrow mb-2 flex items-center justify-between px-2 text-faint">
-          <span>{q ? `Results for “${q}”` : "Records in exceptions first"}</span>
+          <span>{q ? `Results for “${q}”` : "Exceptions first"}</span>
           <span className="flex items-center gap-3 normal-case tracking-normal">
             <span className="flex items-center gap-1"><span className="size-1.5 rounded-full bg-good" />matched</span>
             <span className="flex items-center gap-1"><span className="size-1.5 rounded-full bg-accent" />exception</span>

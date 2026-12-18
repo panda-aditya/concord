@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { verifyChain, type VerifyState } from "@/app/actions";
+import { count } from "@/lib/format";
 
 export function VerifyButton({ runId }: { runId: string }) {
   const [state, action, pending] = useActionState<VerifyState>(verifyChain.bind(null, runId), null);
@@ -14,7 +15,7 @@ export function VerifyButton({ runId }: { runId: string }) {
         {state === null ? null : "error" in state ? (
           <span className="text-bad">{state.error}</span>
         ) : state.ok ? (
-          <span className="text-good">✓ Chain intact: {state.events} events, every hash checks out.</span>
+          <span className="text-good">✓ Chain intact: {count(state.events)} events, every hash checks out.</span>
         ) : (
           <span className="text-bad">✗ Chain broken: {state.problems.join("; ")}</span>
         )}
