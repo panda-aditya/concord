@@ -1,6 +1,6 @@
 # Noise sweep
 
-One noise knob at a time, from 0 to its `adversarial` value; every other setting at `realistic`. Each point pools seeds 100–104 (5 datasets of 2,000 orders). Deterministic stages only. The ceiling is the share of records that truly belong to a match, so a knob that creates real exceptions lowers it along with the match rate.
+One noise knob at a time, from 0% to 100% of its `adversarial` value; every other setting at `realistic`. Each point pools seeds 100–104 (5 datasets of 2,000 orders). Deterministic stages only. The ceiling is the share of records that truly belong to a match, so a knob that creates real exceptions lowers it along with the match rate.
 
 - Generated: 2026-12-18 05:01 UTC
 - Versions: code 0.1.0, matcher 1, generator 5
@@ -79,7 +79,7 @@ One noise knob at a time, from 0 to its `adversarial` value; every other setting
 | `tie_rate` | 75% | 0.1125 | 96.28% | 96.42% | 100.00% | 100.00% | 0 | 1 |
 | `tie_rate` | 100% | 0.15 | 96.29% | 96.42% | 100.00% | 100.00% | 0 | 1 |
 
-## Largest drop in match rate, 0 to the adversarial value
+## Change in match rate, 0% to 100% of the `adversarial` value
 
 - `orphan_rate` from 0.0 to 0.1: match rate 98.17% → 88.51% (-9.66 pp), ceiling 98.30% → 88.71%
 - `dispute_rate` from 0.0 to 0.05: match rate 96.77% → 94.53% (-2.24 pp), ceiling 96.90% → 94.67%

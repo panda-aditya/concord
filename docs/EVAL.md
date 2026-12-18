@@ -160,9 +160,9 @@ The controller agent (ADR-022) runs on what S1–S3 leave, with `qwen3.5:9b` thr
 
 **Final eval.** The same 80 held-out datasets as Phases 4 and 5, run twice on the final code (ADR-026):
 - **Deterministic stages alone,** on an otherwise idle machine, so the timings are fair: [docs/results/final-heldout-matcher.md](results/final-heldout-matcher.md).
-- **With the agent,** replaying the model's saved replies from the Phase 5 run: [docs/results/final-heldout.md](results/final-heldout.md). It matched the Phase 5 report on every metric, with no new model calls.
+- **With the agent,** replaying the model's saved replies from the Phase 5 run: [docs/results/final-heldout.md](results/final-heldout.md). Every reconciliation result (matches, exceptions, the agent's resolutions and false accepts) is the same as the Phase 5 report's. The timings and the cache counts differ, as they should: every reply came from the cache (0 fresh calls, against 1,527 fresh on `adversarial` in Phase 5), so the agent run's records per second measures the cache, not the model.
 
-The README's results block is generated from both (`concord headline`) and checked by a test, so its numbers are these reports' numbers.
+The README's results block is generated from both (`concord headline`, which refuses reports that don't pair run for run) and checked by two tests: one that the README renders from `docs/results/headline.json`, and one that the summary's numbers are the ones in these two committed reports.
 
 **Noise sweep** ([docs/results/noise-sweep.md](results/noise-sweep.md)): each of the 14 knobs at 0, 25, 50, 75 and 100% of its `adversarial` value, everything else at `realistic`, five held-out seeds (100–104) of 2,000 orders per point: 350 datasets, deterministic stages only.
 - **No wrong accepts at any point,** and precision was 100.00% on every seed. 73 unsafe accepts in total, about one per point; with settlement ties switched off there are none, so they come from the ties the `realistic` base already has (ADR-021).
@@ -175,12 +175,12 @@ The README's results block is generated from both (`concord headline`) and check
 
 | Records | Records / s, end to end | S1–S3 | Match rate | Precision |
 |---|---|---|---|---|
-| 997 | 9,231 | 89 ms | 95.28% | 100.00% |
-| 9,992 | 4,907 | 1.6 s | 96.38% | 100.00% |
-| 100,087 | 3,280 | 26.9 s | 96.31% | 100.00% |
+| 997 | 10,385 | 80 ms | 95.28% | 100.00% |
+| 9,992 | 6,751 | 1.2 s | 96.38% | 100.00% |
+| 100,087 | 3,116 | 27.2 s | 96.31% | 100.00% |
 
-- **The first stage is the scaling limit:** S1 takes 1.1 s at 10k records and 21.2 s at 100k, 19 times longer for 10 times the data. Its check that no other record's receipt is one character away from a pairing's compares groups of near-miss keys, and those groups grow with the data. An index over near-miss keys would fix it; it isn't done (ADR-026).
-- 100k records still finish in about 30 s on one core.
+- **The first stage is the scaling limit:** S1 takes 1.0 s at 10k records and 22.4 s at 100k, 22 times longer for 10 times the data. Its check that no other record's receipt is one character away from a pairing's compares groups of near-miss keys, and those groups grow with the data. An index over near-miss keys would fix it; it isn't done (ADR-026).
+- 100k records still finish in about 32 s on one core.
 
 ## Targets (from the plan)
 

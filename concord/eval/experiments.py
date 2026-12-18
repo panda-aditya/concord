@@ -16,7 +16,7 @@ from statistics import median
 
 from pydantic import BaseModel, ConfigDict
 
-from concord.eval.report import preset_summary
+from concord.eval.report import preset_summary, seed_label
 from concord.eval.runner import DatasetRun, machine, run_dataset, versions
 from concord.eval.score import format_bps
 from concord.synth import SynthConfig, preset_config
@@ -118,9 +118,13 @@ def run_sweep(
     progress: Callable[[SweepPoint], None] | None = None,
 ) -> SweepReport:
     chosen = tuple(knobs) if knobs is not None else sweep_knobs()
+    levels = tuple(sorted(set(levels_pct)))
+    if not seeds or not chosen or not levels:
+        # An empty pool scores as a perfect run (0 of 0 is 100%), so refuse it.
+        raise ValueError("a sweep needs at least one seed, knob and level")
     points: list[SweepPoint] = []
     for knob in chosen:
-        for level in levels_pct:
+        for level in levels:
             synth = sweep_config(knob, level, n)
             runs = [
                 run_dataset(synth.preset, seed, n, synth=synth, ablation=False) for seed in seeds
@@ -143,7 +147,7 @@ def run_sweep(
         top=SWEEP_TOP,
         seeds=tuple(seeds),
         n_orders=n,
-        levels_pct=tuple(levels_pct),
+        levels_pct=levels,
         points=tuple(points),
     )
 
@@ -163,8 +167,10 @@ class ScalePoint(_Frozen):
     stage_ms: dict[str, int]
     """Cumulative matcher time per ablation step (`S1`, `S1+S2`, `S1+S2+S3`), median."""
     match_ms: int
+    elapsed_ms: int
+    """End to end (ingest plus the full match): the median over repeats of each repeat's sum."""
     records_per_second: int
-    """End to end (ingest plus the full match), from the median times."""
+    """`records` over `elapsed_ms`."""
     match_rate_bps: int
     precision_bps: int
 
@@ -176,6 +182,21 @@ class ScaleReport(_Frozen):
     preset: str
     seed: int
     points: tuple[ScalePoint, ...]
+
+    def sizes(self) -> str:
+        """The sizes aimed at, as `1k, 10k and 100k`."""
+        return _and([records_label(p.target_records) for p in self.points])
+
+
+def records_label(n: int) -> str:
+    """`1000` -> `1k`; sizes that aren't whole thousands keep their digits."""
+    return f"{n // 1000:,}k" if n >= 1000 and n % 1000 == 0 else f"{n:,}"
+
+
+def _and(items: Sequence[str]) -> str:
+    if not items:
+        return "no"
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def _median_ms(values: Sequence[int]) -> int:
@@ -190,7 +211,9 @@ def scale_point(preset: str, seed: int, target: int, repeats: int) -> ScalePoint
     first = runs[0]
     ingest_ms = _median_ms([r.ingest_ms for r in runs])
     match_ms = _median_ms([r.match_ms for r in runs])
-    elapsed = ingest_ms + match_ms
+    # The median of the sums, not the sum of the medians: they differ when one repeat has a
+    # slow read and another a slow match.
+    elapsed = _median_ms([r.ingest_ms + r.match_ms for r in runs])
     return ScalePoint(
         target_records=target,
         n_orders=n,
@@ -203,6 +226,7 @@ def scale_point(preset: str, seed: int, target: int, repeats: int) -> ScalePoint
             for i, step in enumerate(first.ablation)
         },
         match_ms=match_ms,
+        elapsed_ms=elapsed,
         records_per_second=0 if elapsed == 0 else first.records * 1000 // elapsed,
         match_rate_bps=first.metrics.match_rate_bps,
         precision_bps=first.metrics.precision_bps,
@@ -217,6 +241,8 @@ def run_scale(
     repeats: int = 3,
     progress: Callable[[ScalePoint], None] | None = None,
 ) -> ScaleReport:
+    if not targets:
+        raise ValueError("a scale run needs at least one size")
     points: list[ScalePoint] = []
     for target in targets:
         point = scale_point(preset, seed, target, repeats)
@@ -240,20 +266,17 @@ def _header(versions_: dict[str, str], machine_: dict[str, str], generated_at: s
 
 
 def render_sweep(report: SweepReport) -> str:
-    seeds = ", ".join(str(s) for s in report.seeds)
-    if len(report.seeds) > 2 and list(report.seeds) == list(
-        range(report.seeds[0], report.seeds[-1] + 1)
-    ):
-        seeds = f"{report.seeds[0]}–{report.seeds[-1]}"
+    seeds = seed_label(report.seeds)
+    lo, hi = level_range(report)
     datasets = "dataset" if len(report.seeds) == 1 else "datasets"
     lines = [
         "# Noise sweep",
         "",
-        f"One noise knob at a time, from 0 to its `{report.top}` value; every other setting at "
-        f"`{report.base}`. Each point pools seeds {seeds} ({len(report.seeds)} {datasets} of "
-        f"{report.n_orders:,} orders). Deterministic stages only. The ceiling is the share of "
-        "records that truly belong to a match, so a knob that creates real exceptions lowers "
-        "it along with the match rate.",
+        f"One noise knob at a time, from {lo}% to {hi}% of its `{report.top}` value; every other "
+        f"setting at `{report.base}`. Each point pools seeds {seeds} "
+        f"({len(report.seeds)} {datasets} of {report.n_orders:,} orders). Deterministic stages "
+        "only. The ceiling is the share of records that truly belong to a match, so a knob that "
+        "creates real exceptions lowers it along with the match rate.",
         "",
         *_header(report.versions, report.machine, report.generated_at),
         "",
@@ -268,7 +291,7 @@ def render_sweep(report: SweepReport) -> str:
             f"| {format_bps(s['ceiling_bps'])} | {format_bps(s['precision_bps'])} "
             f"| {format_bps(s['min_precision_bps'])} | {s['wrong']} | {s['unsafe']} |"
         )
-    lines += ["", "## Largest drop in match rate, 0 to the adversarial value", ""]
+    lines += ["", f"## Change in match rate, {lo}% to {hi}% of the `{report.top}` value", ""]
     drops: list[tuple[int, str, SweepPoint, SweepPoint]] = []
     for knob in report.knobs():
         series = report.series(knob)
@@ -284,13 +307,19 @@ def render_sweep(report: SweepReport) -> str:
     return "\n".join(lines) + "\n"
 
 
+def level_range(report: SweepReport) -> tuple[int, int]:
+    levels = report.levels_pct or (0,)
+    return min(levels), max(levels)
+
+
 def render_scale(report: ScaleReport) -> str:
     lines = [
         "# Scale",
         "",
-        f"`{report.preset}`, seed {report.seed}, sized for about 1k, 10k and 100k records. "
+        f"`{report.preset}`, seed {report.seed}, sized for about {report.sizes()} records. "
         "Timings are medians of the repeats; the data and results don't change between them. "
-        "Records per second is end to end: reading the three files plus the full match.",
+        "Records per second is end to end: reading the three files plus the full match, the "
+        "median over repeats of each repeat's total.",
         "",
         *_header(report.versions, report.machine, report.generated_at),
         "",

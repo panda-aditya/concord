@@ -244,12 +244,20 @@ def read_report(path: Path) -> Report:
     return Report.model_validate(payload)
 
 
+def seed_label(seeds: Sequence[int]) -> str:
+    """`100–119` for a contiguous ascending run of two or more seeds, else `0, 1, 5`."""
+    listed = list(seeds)
+    if len(listed) > 1 and listed == list(range(listed[0], listed[-1] + 1)):
+        return f"{listed[0]}–{listed[-1]}"
+    return ", ".join(str(s) for s in listed) or "none"
+
+
 def render_markdown(report: Report, max_rows: int = 200) -> str:
     groups = by_preset(report)
     summaries = {p: preset_summary(runs) for p, runs in groups.items()}
     seeds = list(report.seeds)
     contiguous = len(seeds) > 1 and seeds[0] >= 0 and seeds == list(range(seeds[0], seeds[-1] + 1))
-    seed_text = f"{seeds[0]}–{seeds[-1]}" if contiguous else ", ".join(str(s) for s in seeds)
+    seed_text = seed_label(seeds)
     seed_arg = f"{seeds[0]}-{seeds[-1]}" if contiguous else ",".join(str(s) for s in seeds)
     rows_arg = "" if max_rows == 200 else f" --max-rows {max_rows}"
     lines: list[str] = []

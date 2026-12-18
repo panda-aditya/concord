@@ -11,8 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
 
-from concord.eval.experiments import ScaleReport, SweepReport
-from concord.eval.report import Report, by_preset
+from concord.eval.experiments import ScaleReport, SweepReport, level_range
+from concord.eval.report import Report, by_preset, seed_label
 from concord.eval.runner import ABLATION, AGENT_STEP
 from concord.eval.score import bps
 
@@ -188,7 +188,7 @@ def sweep_svg(report: SweepReport) -> str:
     cols = 5
     rows_n = -(-len(knobs) // cols)
     pw, ph, gx, gy = 168, 112, 28, 72
-    left, top = 44, 86
+    left, top = 44, 104
     width = left + cols * (pw + gx)
     height = top + rows_n * (ph + gy) + 20
     values = [p.summary[k] for p in report.points for k in ("match_rate_bps", "ceiling_bps")]
@@ -205,22 +205,29 @@ def sweep_svg(report: SweepReport) -> str:
         fill=INK,
         weight=600,
     )
-    seeds = f"seeds {report.seeds[0]}–{report.seeds[-1]}" if report.seeds else ""
+    lo, hi = level_range(report)
     svg.text(
         16,
         50,
         f"Match rate (blue) and ceiling (grey, dashed); every other setting at "
-        f"{report.base}. {seeds}, {report.n_orders:,} orders each.",
+        f"{report.base}. Seeds {seed_label(report.seeds)}, {report.n_orders:,} orders each.",
+        size=12,
+    )
+    svg.text(
+        16,
+        68,
+        f"Each panel's x axis runs from {lo}% to {hi}% of the knob's {report.top} value; "
+        "the values under it are the knob's settings at the two ends.",
         size=12,
     )
     for k, knob in enumerate(knobs):
         cx = left + (k % cols) * (pw + gx)
         cy = top + (k // cols) * (ph + gy)
         series = report.series(knob)
-        n = max(len(series) - 1, 1)
 
-        def px(i: int, cx: float = cx, n: int = n) -> float:
-            return cx + pw * i / n
+        def px(level: int, cx: float = cx) -> float:
+            # By level, not by position: uneven levels keep their spacing.
+            return cx + pw * (level - lo) / max(hi - lo, 1)
 
         def py(v: int, cy: float = cy) -> float:
             return cy + ph * (high - v) / (high - low)
@@ -232,14 +239,14 @@ def sweep_svg(report: SweepReport) -> str:
         svg.line(cx, cy + ph, cx + pw, cy + ph, AXIS)
         svg.text(cx, cy - 10, knob, size=12, fill=INK, weight=600)
         ceiling = " ".join(
-            f"{_num(px(i))},{_num(py(p.summary['ceiling_bps']))}" for i, p in enumerate(series)
+            f"{_num(px(p.level_pct))},{_num(py(p.summary['ceiling_bps']))}" for p in series
         )
         svg.parts.append(
             f'<polyline points="{ceiling}" fill="none" stroke="{INK_2}" stroke-width="1.5" '
             'stroke-dasharray="4 3"/>'
         )
         rate = " ".join(
-            f"{_num(px(i))},{_num(py(p.summary['match_rate_bps']))}" for i, p in enumerate(series)
+            f"{_num(px(p.level_pct))},{_num(py(p.summary['match_rate_bps']))}" for p in series
         )
         svg.parts.append(
             f'<polyline points="{rate}" fill="none" stroke="{SERIES[0]}" stroke-width="2" '
@@ -263,12 +270,12 @@ def scale_svg(report: ScaleReport) -> str:
     height = top + plot_h + 70
     peak = max((p.records_per_second for p in points), default=1)
     step = 2_000
-    high = -(-peak // step) * step
+    high = max(step, -(-peak // step) * step)  # one tick at least, so zero sits at zero
 
     def y(v: int) -> float:
         return top + plot_h * (high - v) / max(high, 1)
 
-    svg = _Svg(width, height, "Throughput at 1k, 10k and 100k records", [])
+    svg = _Svg(width, height, f"Throughput at {report.sizes()} records", [])
     svg.text(16, 28, "Throughput by dataset size", size=17, fill=INK, weight=600)
     svg.text(
         16,
@@ -296,7 +303,7 @@ def scale_svg(report: ScaleReport) -> str:
             fill=INK,
             anchor="middle",
         )
-        seconds = (p.ingest_ms + p.match_ms + 50) // 100
+        seconds = (p.elapsed_ms + 50) // 100
         svg.text(
             x + bar_w / 2,
             top + plot_h + 20,

@@ -43,11 +43,11 @@ A recording plan for the submission video (PLAN.md section 15). Every shot uses 
 
 - **Show:** the README's **Results** section: the ablation chart, then the noise-sweep chart, then the scale chart.
 - **Say:**
-  - Every number is measured against ground truth from the synthetic generator, on held-out seeds never used for tuning: 20 datasets per difficulty.
+  - Every number is measured against ground truth from the synthetic generator. The ablation chart uses held-out seeds never used for tuning: 20 datasets of 2,000 orders per difficulty.
   - The ablation chart shows what each layer adds; the dashed line is the ceiling, because some records really are exceptions.
   - The agent closes most of the gap on the hard presets, and its false-accept rate stays under half a percent.
-  - The sweep shows which kinds of noise cost the most; the scale run goes to 100,000 records.
-  - The unresolved list isn't hidden: every report lists what's left and why.
+  - The sweep raises one kind of noise at a time, five datasets per point, and shows which costs the most. The scale run is one dataset at about 1k, 10k and 100k records.
+  - The unresolved list isn't hidden: the held-out report lists what's left and why.
 
 ### 4:15–5:00 Audit, principles, next
 

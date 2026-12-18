@@ -43,7 +43,7 @@ Held-out seeds 100–119: 20 synthetic datasets per difficulty preset, 2,000 ord
 
 | Preset | Match rate (S1–S3) | + agent | Ceiling | Precision (+ agent) | Agent false-accept rate | Exceptions / 1k records (S1–S3) | Records / s (S1–S3) |
 |---|---|---|---|---|---|---|---|
-| easy | 98.98% | **98.98%** | 98.98% | 100.00% | n/a (nothing to resolve) | 9 | 8,289 |
+| easy | 98.98% | **98.98%** | 98.98% | 100.00% | n/a (0 auto-resolutions) | 9 | 8,289 |
 | realistic | 96.30% | **96.39%** | 96.41% | 100.00% | 0.00% (0 of 38) | 27 | 6,500 |
 | hard | 90.67% | **91.58%** | 91.83% | 99.99% | 0.26% (1 of 380) | 70 | 4,120 |
 | adversarial | 80.39% | **83.82%** | 84.97% | 99.99% | 0.07% (1 of 1,379) | 150 | 1,895 |

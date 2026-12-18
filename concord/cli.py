@@ -18,7 +18,7 @@ from concord.audit import (
 )
 from concord.eval import baseline as ci_baseline
 from concord.eval import experiments
-from concord.eval.report import Report, read_report, report_id_for, write_report
+from concord.eval.report import Report, read_report, report_id_for, seed_label, write_report
 from concord.eval.runner import AgentSetup, DatasetRun, machine, run_all, versions
 from concord.eval.score import format_bps, score
 from concord.llm import (
@@ -374,9 +374,11 @@ def _write_experiment(out: Path, name: str, json_text: str, markdown: str) -> No
 def _sweep(args: argparse.Namespace) -> int:
     seeds = _parse_seeds(args.seeds)
     known = experiments.sweep_knobs()
-    knobs = known if not args.knobs else tuple(k.strip() for k in args.knobs.split(",") if k)
+    knobs = (
+        known if not args.knobs else tuple(k.strip() for k in args.knobs.split(",") if k.strip())
+    )
     unknown = [k for k in knobs if k not in known]
-    if unknown:
+    if unknown or not knobs:
         raise SystemExit(f"--knobs takes a comma-separated list of {list(known)}")
     levels = _int_list(args.levels, "--levels")
     if any(not 0 <= level <= 100 for level in levels):
@@ -430,7 +432,7 @@ def _charts(args: argparse.Namespace) -> int:
         report = read_report(Path(args.eval))
         presets = ", ".join(report.presets)
         subtitle = (
-            f"Match rate after each step, pooled over seeds {report.seeds[0]}–{report.seeds[-1]} "
+            f"Match rate after each step, pooled over seeds {seed_label(report.seeds)} "
             f"({presets}; {report.n_orders:,} orders each)."
         )
         path = out / "chart-ablation.svg"
@@ -480,11 +482,14 @@ def _headline(args: argparse.Namespace) -> int:
     if not (args.matcher and args.agent):
         raise SystemExit("give --matcher and --agent report.json files, or --check")
     h = headline.build_headline(read_report(args.matcher), read_report(args.agent))
+    # Build the new README first: if its markers are missing, neither file is written.
+    try:
+        new_readme = headline.replace_block(readme, headline.render_results(h))
+    except ValueError as exc:
+        raise SystemExit(f"{readme_path.as_posix()}: {exc}") from None
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(h.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
-    readme_path.write_text(
-        headline.replace_block(readme, headline.render_results(h)), encoding="utf-8", newline="\n"
-    )
+    readme_path.write_text(new_readme, encoding="utf-8", newline="\n")
     print(summary_path.as_posix())
     print(readme_path.as_posix())
     return 0
