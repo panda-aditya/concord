@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 from pydantic import JsonValue
 
@@ -60,6 +61,8 @@ from concord.synth.truth import Truth, TruthException, TruthMatch, TruthMeta
 RECON = "recon.json"
 RECON_ALL = "recon_all.json"
 REPORT = "report.md"
+MARKER = "SIMULATED.json"
+"""Written by `concord razorpay simulate` next to a dataset whose settlement is made up."""
 MAX_DAYS = 31
 GST_PERCENT = 18
 SMOKE_PRESET = "razorpay-test"
@@ -150,6 +153,17 @@ def pull(
 
 def write_json(path: Path, value: JsonValue) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def simulated_note(directory: Path) -> dict[str, JsonValue] | None:
+    """The marker `simulate` wrote, if `directory` holds a simulated settlement."""
+    path = directory / MARKER
+    if not path.is_file():
+        return None
+    value = cast(JsonValue, json.loads(path.read_text(encoding="utf-8")))
+    if not isinstance(value, dict) or value.get("simulated") is not True:
+        raise SmokeError(f"{MARKER} in {directory} isn't a simulation marker")
+    return value
 
 
 # -- build ---------------------------------------------------------------------------------------
@@ -334,6 +348,8 @@ class SmokeRun:
     metrics: RunMetrics
     fees: list[FeeCheck]
     bank_preset: str
+    simulated: dict[str, JsonValue] | None = None
+    """The simulation marker, when the settlement is made up (`concord razorpay simulate`)."""
 
     @property
     def reconciled_settlements(self) -> list[str]:
@@ -390,6 +406,7 @@ def build(directory: Path, bank_preset: str = "realistic") -> SmokeRun:
         metrics=evaluate(inputs, result, truth),
         fees=fee_checks(txns),
         bank_preset=bank_preset,
+        simulated=simulated_note(directory),
     )
     (directory / REPORT).write_text(render(run), encoding="utf-8", newline="\n")
     return run
@@ -419,19 +436,40 @@ def _settlement_api(manifest: Manifest, s: Settlement) -> str:
     return "fetched, no amount"
 
 
+def _simulated_banner(note: dict[str, JsonValue]) -> str:
+    schedule = note.get("schedule", "assumed")
+    return (
+        "> **SIMULATED settlement.** Razorpay hadn't settled this run when the report was "
+        "built, so the settlement below is made up: its id, UTR and settlement time "
+        f"({schedule}). Everything else comes from Razorpay test mode, read-only: "
+        "the orders, each payment's amount, fee, GST and method, and each refund. The bank "
+        "statement is synthesised, as in every run. Each row's credit and debit are computed "
+        "from its amount and fee, so the net checks under Domain checks hold by construction "
+        "here; the fee and GST check uses Razorpay's own figures. This report is replaced by the "
+        "real one once the settlement lands (`concord razorpay pull`, then `build`).\n"
+    )
+
+
 def render(run: SmokeRun) -> str:
     m = run.manifest
     out: list[str] = []
     verdict = "PASS" if run.passed else "FAIL"
-    out.append(f"# Razorpay test-mode smoke run `{m.run_tag}`: {verdict}\n")
+    if run.simulated is None:
+        out.append(f"# Razorpay test-mode smoke run `{m.run_tag}`: {verdict}\n")
+    else:
+        out.append(
+            f"# Razorpay test-mode smoke run `{m.run_tag}`: {verdict} (SIMULATED settlement)\n"
+        )
+        out.append(_simulated_banner(run.simulated))
     out.append(
         f"Key `{_masked(m.key_id)}` (test mode), {len(m.orders)} orders planned, seed {m.seed}. "
         f"Bank statement synthesised from the settlements with the `{run.bank_preset}` bank "
         "noise, since the test-mode payout is stubbed.\n"
     )
+    kind = "real" if run.simulated is None else "(simulated)"
     out.append(
-        "Passes when at least one real settlement is matched to its bank credit exactly as ground "
-        f"truth has it, with no wrong match. Settlements reconciled: "
+        f"Passes when at least one {kind} settlement is matched to its bank credit exactly as "
+        f"ground truth has it, with no wrong match. Settlements reconciled: "
         f"{', '.join(f'`{s}`' for s in run.reconciled_settlements) or 'none'}.\n"
     )
 
@@ -455,7 +493,7 @@ def render(run: SmokeRun) -> str:
         out.append(
             f"| `{s.id}` | `{s.utr or '-'}` | {len(s.txn_ids)} | {rupees(s.amount)} "
             f"| {rupees(s.fees)} ({rupees(s.tax)}) | {_when(s.created_at)} "
-            f"| {_settlement_api(m, s)} |"
+            f"| {'simulated; nothing to fetch' if run.simulated else _settlement_api(m, s)} |"
         )
 
     out.append("\n## Domain checks\n")

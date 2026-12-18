@@ -5,6 +5,7 @@ concord razorpay checkout DIR           # serve the checkout page on 127.0.0.1 t
 concord razorpay capture DIR            # capture payments, issue the planned refunds
 concord razorpay pull DIR               # wait for the settlement, fetch its recon rows
 concord razorpay build DIR              # ledger, bank, truth; run the pipeline; report.md
+concord razorpay simulate DIR           # not settled yet: a labelled simulated settlement
 """
 
 import argparse
@@ -26,6 +27,7 @@ from concord.razorpay.seeding import (
     plan,
     save_manifest,
 )
+from concord.razorpay.simulate import SIMULATED_DIR, simulate
 from concord.razorpay.smoke import REPORT, SmokeError, build, pull
 from concord.synth import PRESETS
 
@@ -115,6 +117,20 @@ def _pull(args: argparse.Namespace) -> int:
     return 0
 
 
+def _simulate(args: argparse.Namespace) -> int:
+    transport = _transport(args)
+    manifest = load_manifest(args.dir)
+    _same_key(manifest.key_id, transport.key_id)
+    out: Path = args.out or args.dir / SIMULATED_DIR
+    if out.resolve() == args.dir.resolve():
+        raise SmokeError("the simulated dataset needs its own directory, not the run's")
+    sim = simulate(ReconClient(transport), manifest, out)
+    when = datetime.fromtimestamp(sim.settled_at, IST).strftime("%Y-%m-%d %H:%M IST")
+    print(f"SIMULATED settlement {sim.settlement_id}: {len(sim.rows)} rows, settled {when}")
+    print(f"next: concord razorpay build {out}")
+    return 0
+
+
 def _build(args: argparse.Namespace) -> int:
     run = build(args.dir, args.bank_preset)
     print(f"{'PASS' if run.passed else 'FAIL'}: report at {args.dir / REPORT}")
@@ -176,6 +192,14 @@ def configure(rzp: argparse.ArgumentParser) -> None:
     pull_p.add_argument("--poll", type=float, default=60.0, help="seconds between polls")
     with_env(pull_p)
     pull_p.set_defaults(handler=_guard(_pull))
+
+    simulate_p = steps.add_parser(
+        "simulate", help="before settlement: a dataset with a labelled simulated settlement"
+    )
+    simulate_p.add_argument("dir", type=Path)
+    simulate_p.add_argument("--out", type=Path, default=None, help=f"default: DIR/{SIMULATED_DIR}")
+    with_env(simulate_p)
+    simulate_p.set_defaults(handler=_guard(_simulate))
 
     build_p = steps.add_parser("build", help="build ledger, bank and truth; run the pipeline")
     build_p.add_argument("dir", type=Path)

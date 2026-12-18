@@ -96,6 +96,8 @@ credit   = amount − fee          (payments)
 
 All arithmetic is integer. `fee_rate_bps` is a per-method config value (basis points), never hardcoded. The real rounding mode isn't documented; the S2 check therefore allows ±1 paise on `tax` and flags anything wider as a fee anomaly **(to verify)**.
 
+**First real data (test mode, five wallet payments, run `2612180442`, ADR-024).** `fee − tax` was exactly 2.00% of the amount on all five, so `fee` includes GST. `tax` matched `round_half_up(base_fee × 18 / 100)` on three (₹999, ₹1,499, ₹799) and was one paisa lower on the two amounts with paise: ₹1,930.50 (base 3,861, tax 694 where the formula gives 695) and ₹2,829.50 (base 5,659, tax 1,018 where it gives 1,019). So the rounding isn't plain half-up on the base fee; five rows don't settle what it is. Both differences are within the S2 check's ±1 paise.
+
 ## Identities
 
 1. **Row net effect.** `net(row) = credit − debit`. Positive for payments, negative for refunds, either sign for adjustments.

@@ -27,7 +27,15 @@ from concord.razorpay.seeding import (
     plan,
     save_manifest,
 )
-from concord.razorpay.smoke import SmokeError, build, build_truth, fee_checks, pull
+from concord.razorpay.simulate import SIMULATED_DIR, settle_time, simulate, simulated_ids
+from concord.razorpay.smoke import (
+    SmokeError,
+    build,
+    build_truth,
+    fee_checks,
+    pull,
+    simulated_note,
+)
 from concord.razorpay.testing import FakeRazorpay
 from concord.synth import preset_config
 
@@ -565,3 +573,79 @@ def test_outside_rows_get_their_net_exposure_and_dispute_category(tmp_path: Path
     categories = {e.category for e in truth.exceptions}
     assert ExceptionCategory.DISPUTE_HOLD in categories
     assert ExceptionCategory.ADJUSTMENT not in categories
+
+
+# -- simulated settlement ------------------------------------------------------------------------
+
+
+def test_a_simulated_settlement_reconciles_and_says_so_everywhere(tmp_path: Path) -> None:
+    fake = FakeRazorpay()
+    directory = _seeded(tmp_path, fake)  # paid, captured and refunded; not settled
+    manifest = load_manifest(directory)
+    out = directory / SIMULATED_DIR
+    sim = simulate(ReconClient(fake), manifest, out)
+    assert not (directory / "recon.json").exists()  # the real pull's file is never written
+    assert sim.settlement_id.startswith("setl_SIM")
+    assert sim.utr.startswith("SIM")
+    # Amounts, fees and GST are the ones Razorpay reports for each payment.
+    payments = {p.id: p for p in fake.payments.values()}
+    for row in sim.rows:
+        if row["type"] == "payment":
+            p = payments[str(row["entity_id"])]
+            assert (row["amount"], row["fee"], row["tax"]) == (p.amount, p.fee, p.tax)
+            assert row["credit"] == p.amount - p.fee
+    assert {str(r["entity_id"]) for r in sim.rows} == set(expected_entities(manifest))
+    run = build(out, "easy")
+    assert run.passed
+    assert run.simulated is not None
+    assert run.reconciled_settlements == [sim.settlement_id]
+    report = (out / "report.md").read_text(encoding="utf-8")
+    assert report.splitlines()[0].endswith("PASS (SIMULATED settlement)")
+    assert "> **SIMULATED settlement.**" in report
+    assert "simulated; nothing to fetch" in report
+    assert "real settlement" not in report
+    assert main(["match", str(out)]) == 0
+
+
+def test_a_real_run_report_carries_no_simulation_label(tmp_path: Path) -> None:
+    fake = FakeRazorpay()
+    directory = _seeded(tmp_path, fake)
+    fake.settle()
+    pull(ReconClient(fake), load_manifest(directory), directory, lambda: _today(fake), wait_s=0)
+    run = build(directory, "easy")
+    assert run.simulated is None
+    assert "SIMULATED" not in (directory / "report.md").read_text(encoding="utf-8")
+
+
+def test_simulated_settlement_time_is_two_working_days_later() -> None:
+    def at(y: int, m: int, d: int, hour: int = 15) -> int:
+        return int(datetime(y, m, d, hour, 0, tzinfo=IST).timestamp())
+
+    assert settle_time(at(2026, 12, 18)) == at(2026, 12, 22, 10)  # Friday -> Tuesday
+    assert settle_time(at(2026, 12, 16)) == at(2026, 12, 18, 10)  # Wednesday -> Friday
+    assert settle_time(at(2026, 12, 19)) == at(2026, 12, 22, 10)  # Saturday -> Tuesday
+    sid, utr = simulated_ids("2612180442")
+    assert simulated_ids("2612180442") == (sid, utr)
+    assert len(sid) == len("setl_") + 12
+    assert len(utr) == 16
+    assert sum(c.isdigit() for c in utr) == 13
+
+
+def test_simulate_refuses_before_capture_and_into_the_run_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeRazorpay()
+    manifest = plan("T2", 3, 6, fake.key_id)
+    with pytest.raises(SmokeError, match="no captured payments"):
+        simulate(ReconClient(fake), manifest, tmp_path / "out")
+    directory = _seeded(tmp_path, fake)
+    monkeypatch.setenv("RAZORPAY_KEY_ID", fake.key_id)
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "s")
+    with pytest.raises(SystemExit, match="its own directory"):
+        main(["razorpay", "simulate", str(directory), "--out", str(directory)])
+
+
+def test_a_marker_that_is_not_a_simulation_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "SIMULATED.json").write_text('{"simulated": "yes"}', encoding="utf-8")
+    with pytest.raises(SmokeError, match="isn't a simulation marker"):
+        simulated_note(tmp_path)
