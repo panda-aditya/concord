@@ -64,7 +64,7 @@ flowchart TB
 |---|---|---|
 | `concord.models` | Canonical Pydantic models: `LedgerEntry`, `RazorpayTxn`, `Settlement`, `BankCredit`, `MatchProposal`, `Exception`, `ProposedJournalEntry`, `AuditEvent`. Money is `int` paise; time is UTC. | — |
 | `concord.ingest` | Adapters from ledger CSV/JSON, Razorpay recon JSON and bank CSV to models. Validation, dedupe with a record of what was dropped, settlement derivation by grouping recon rows. | models |
-| `concord.razorpay` | Thin read-only test-mode client (recon fetch) and seeding scripts. | models, ingest |
+| `concord.razorpay` | Test-mode only (ADR-024): a read-only client (recon rows, an order's payments, a settlement), a separate seeder for test orders, captures and refunds, the resumable seeding steps, the smoke run that builds a dataset around real recon rows, and a labelled simulated settlement for a run Razorpay hasn't settled yet. `testing.FakeRazorpay` stands in for the API offline. | models, ingest, synth, match, eval |
 | `concord.synth` | Seeded generator for all three sources plus `truth.json`, with a noise model and difficulty presets. Emits recon rows in the real API schema so the same adapter reads both. | models |
 | `concord.match` | S1, S2, S3 stages and the invariant gate. Each stage sees only unconsumed records and emits `MatchProposal`s. | models |
 | `concord.agent` | Controller agent over the residue: triage, read-only tools, proposals, policy. Bounded by step, tool, token and wall-clock budgets. | match, llm, models |
@@ -99,7 +99,7 @@ flowchart TB
 
 ## Safety boundaries
 
-- Concord has no credentials that can move money. The Razorpay client exposes only read methods; seeding scripts that create test orders run only with `rzp_test_` keys and refuse anything else.
+- Concord has no credentials that can move money. Keys other than `rzp_test_` are refused when they are loaded. The reconciliation client (`ReconClient`) exposes only read methods; the seeder that creates test orders, captures and refunds is a separate class that also refuses any other key.
 - Agent tools are read-only queries over the run state. The agent can propose; only the gate can accept.
 - LLM output is JSON validated by Pydantic. Invalid output gets one retry, then falls back to `NEEDS_REVIEW`.
 

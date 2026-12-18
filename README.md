@@ -72,6 +72,8 @@ The ceiling is the share of records that truly belong to a match; everything abo
 
 ![Bars: records per second at about 1k, 10k and 100k records](docs/images/chart-scale.svg)
 
+**Razorpay test mode.** Six real test orders, five paid through Checkout, one fully and one partly refunded, run through the same pipeline: every paid order and the settlement were matched, with no wrong match ([report](docs/results/razorpay-test-run-simulated.md)). The settlement in that report is **simulated**: Razorpay hadn't settled the payments yet, so its id, UTR and date are made up and labelled as such. The orders, payments, fees, GST and refunds are Razorpay's own. The real settlement's report replaces it when it lands ([ADR-024](docs/DECISIONS.md)).
+
 Method, metrics and the full discussion, including every wrong accept: [docs/EVAL.md](docs/EVAL.md).
 
 ## Out of scope
@@ -104,6 +106,14 @@ uv run concord scale                          # throughput at about 1k, 10k and 
 uv run concord charts --eval reports/<id>/report.json --sweep reports/sweep/sweep.json --scale reports/scale/scale.json
 uv run concord headline --check               # the README's results match docs/results/headline.json
 uv run concord serve --db data/concord.db    # the dashboard API on http://127.0.0.1:8000
+
+# Razorpay test mode (needs rzp_test_ keys in .env; see .env.example and ADR-024)
+uv run concord razorpay seed --orders 6           # test orders; prints the run directory
+uv run concord razorpay checkout <run dir>        # pay them on http://127.0.0.1:8765 (test methods)
+uv run concord razorpay capture <run dir>         # capture, then issue the planned refunds
+uv run concord razorpay pull <run dir>            # wait for the settlement, fetch its recon rows
+uv run concord razorpay build <run dir>           # ledger, bank, truth; run the pipeline; report.md
+uv run concord razorpay simulate <run dir>        # not settled yet: a labelled simulated settlement in <run dir>/simulated
 
 cd web
 npm ci
