@@ -50,6 +50,7 @@ def payment(
     utr: str | None = "1793771213UCPBEK",
     bps: int = 200,
     fee: tuple[int, int] | None = None,
+    method: str = "upi",
 ) -> RazorpayTxn:
     fee_total, tax = fee if fee is not None else fee_and_tax(amount, bps, 18)
     return RazorpayTxn(
@@ -64,7 +65,7 @@ def payment(
         settlement_utr=utr,
         order_id=order_id,
         order_receipt=receipt,
-        method="upi",
+        method=method,
         created_at=when or at(minutes=5),
         settled_at=at(days=2) if utr else None,
     )
